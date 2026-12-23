@@ -1,0 +1,766 @@
+#!/usr/bin/env bash
+# claude-here - open a terminal on a directory and start Claude Code in it.
+#
+#   claude-here [DIR | FILE | file:// URL] [claude args...]
+#   claude-here --run DIR [claude args...]   internal: what runs inside the terminal
+#   claude-here --shortcut [KEYS | none]     read, set or drop the Dolphin shortcut
+#   claude-here --doctor                     what is installed, and what would run
+#   claude-here --version
+#
+# The KDE service menus in ~/.local/share/kio/servicemenus/batclaude-*.desktop
+# call the first form with %f; the Nautilus script in ~/.local/share/nautilus/
+# scripts calls it with the selection, or with the folder on screen. Settings
+# live in the config file below, which is sourced as bash, so it can set arrays.
+#
+# Nothing here depends on the shell the terminal would have started: the binary
+# is resolved by absolute path, because a menu entry is launched by the file
+# manager with the session environment, not with a login shell.
+
+set -u
+
+VERSION="2.1.4"
+SELF=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+CONFIG="$CONFIG_HOME/batclaude/config"
+
+# Dolphin 26.04 and later puts every service menu action in its own action
+# collection, which is what lets the entry carry a keyboard shortcut. The name
+# it uses is "servicemenu_" + the file name of the .desktop + "::" + the
+# [Desktop Action ...] key, and KXMLGUI keeps the shortcut in dolphinui.rc.
+DOLPHIN_RC="$DATA_HOME/kxmlgui5/dolphin/dolphinui.rc"
+MENU_ACTION="servicemenu_batclaude-open-here.desktop::openClaudeHere"
+MENU_ACTION_KEY="openClaudeHere"
+MENU_FILE="$DATA_HOME/kio/servicemenus/batclaude-open-here.desktop"
+ICON_FILE="$DATA_HOME/icons/hicolor/scalable/apps/batclaude.svg"
+SERVICEMENU_RC="$CONFIG_HOME/kservicemenurc"
+
+# Defaults. The config file may override any of them.
+TERMINAL=""         # empty: the first known terminal found, see pick_terminal
+TERMINAL_ARGS=()
+CLAUDE_BIN=""
+CLAUDE_ARGS=()
+HOLD="error"        # always | error | never - keep the window after claude exits
+
+# Sourced without -u: under it, a config naming an unset variable would end the
+# script right here, and a menu entry that does nothing leaves no trace.
+# Only once bash -n has passed it: an unclosed "(" in a sourced file leaves
+# bash unable to parse the rest of this script, which then stops dead. A file
+# with a syntax error is ignored whole; --doctor says so.
+if [ -r "$CONFIG" ] && bash -n "$CONFIG" 2>/dev/null; then
+    set +u
+    # shellcheck source=/dev/null
+    . "$CONFIG"
+    set -u
+fi
+
+# Empty means the default, for every setting. "CLAUDE_ARGS=", written like
+# "CLAUDE_BIN=", leaves an array holding one empty string, which would reach
+# claude, or the terminal, as an empty argument.
+[ -n "${TERMINAL_ARGS[*]-}" ] || TERMINAL_ARGS=()
+[ -n "${CLAUDE_ARGS[*]-}" ] || CLAUDE_ARGS=()
+HOLD=${HOLD:-error}
+
+msg() { printf 'claude-here: %s\n' "$*" >&2; }
+
+# The menu launches us from the file manager's environment, which may be
+# shorter than an interactive shell's; put the usual user directories back.
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) PATH="$HOME/.local/bin:$HOME/bin:$PATH"; export PATH ;;
+esac
+
+# A menu entry has no terminal to print to, so errors raised before the window
+# exists have to be shown by the desktop itself. With no display to open (an
+# SSH session, a TTY), kdialog aborts with a core dump: the line on stderr is
+# then all there is. zenity reads its text as Pango markup unless told not to:
+# for a folder named "R&D" or "a<b", Ubuntu 24.04's zenity showed nothing but
+# "An error has occurred.".
+fail_gui() {
+    msg "$*"
+    if [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+        :
+    elif command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "claude-here" --error "$*" >/dev/null 2>&1 &
+    elif command -v zenity >/dev/null 2>&1; then
+        zenity --error --no-markup --title="claude-here" --text="$*" >/dev/null 2>&1 &
+    elif command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "claude-here" "claude-here" "$*" >/dev/null 2>&1 &
+    fi
+    exit 1
+}
+
+# Percent-decoding by printf %b: backslashes are doubled first, so the only
+# escapes it sees are the \xHH made from each %HH. A % not followed by two hex
+# digits stays as it is, as urllib.parse.unquote leaves it.
+decode_url() {
+    local rest="${1//\\/\\\\}" out=""
+    while [[ $rest == *%* ]]; do
+        out+="${rest%%\%*}"
+        rest="${rest#*\%}"
+        if [[ $rest == [0-9A-Fa-f][0-9A-Fa-f]* ]]; then out+='\x'; else out+='%'; fi
+    done
+    printf '%b\n' "$out$rest"
+}
+
+# A directory to work in, from whatever the menu handed over: a directory, a
+# file (its parent), or nothing (the current directory).
+resolve_dir() {
+    local target="${1:-}"
+    [ -n "$target" ] || target="$PWD"
+    # file://HOST/... names another machine: cutting "file://" would leave the
+    # relative path HOST/..., opened under the current directory if it existed.
+    case "$target" in
+        file:///*)          target=$(decode_url "${target#file://}") ;;
+        file://localhost/*) target=$(decode_url "${target#file://localhost}") ;;
+        *://*)              return 1 ;;
+    esac
+    if [ ! -d "$target" ]; then
+        [ -e "$target" ] || return 1
+        target=$(dirname -- "$target")
+    fi
+    # With CDPATH set, cd would also print the directory and double the result.
+    # A directory that cannot be entered (/root, another user's home) is still
+    # printed, for the message.
+    (CDPATH='' cd -- "$target" 2>/dev/null && pwd) || { printf '%s\n' "$target"; return 2; }
+}
+
+find_claude() {
+    local candidate nvm
+    if [ -n "$CLAUDE_BIN" ]; then
+        # An explicit setting is never second-guessed: a wrong path is worth a
+        # different message, not a silent fallback.
+        [ -x "$CLAUDE_BIN" ] || return 2
+        printf '%s\n' "$CLAUDE_BIN"
+        return 0
+    fi
+    if candidate=$(command -v claude 2>/dev/null); then
+        printf '%s\n' "$candidate"
+        return 0
+    fi
+    # Where the native installer, npm (with a user prefix, or under nvm or
+    # volta), bun and Homebrew put it. nvm is only set up by an interactive
+    # shell, so a menu entry never has it in PATH; the newest node wins.
+    nvm=$(printf '%s\n' "${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/claude | sort -V | tail -n 1)
+    for candidate in "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" \
+                     "$HOME/.npm-global/bin/claude" "$HOME/.volta/bin/claude" \
+                     "$HOME/.bun/bin/claude" "$nvm" \
+                     "/usr/local/bin/claude" "/home/linuxbrew/.linuxbrew/bin/claude"; do
+        [ -x "$candidate" ] && { printf '%s\n' "$candidate"; return 0; }
+    done
+    return 1
+}
+
+# Terminals whose options are known here: those terminal_cmd has a case for,
+# and those its last case, -e, was seen to work with.
+known_terminal() {
+    case "${1##*/}" in
+        konsole|ptyxis|gnome-terminal|kgx|xfce4-terminal|alacritty|kitty|foot|xterm|ghostty) ;;
+        *) return 1 ;;
+    esac
+}
+
+# On KDE, the terminal chosen in System Settings > Default Applications - the
+# one Dolphin's own "Open Terminal" opens. That page writes the exec line of
+# the chosen terminal to TerminalApplication in kdeglobals; kreadconfig reads
+# it through the same files as KDE does. Only its program is kept.
+kde_terminal() {
+    local tool line=""
+    case "${XDG_CURRENT_DESKTOP:-}" in *KDE*) ;; *) return 1 ;; esac
+    for tool in kreadconfig6 kreadconfig5; do
+        if command -v "$tool" >/dev/null 2>&1; then
+            line=$("$tool" --file kdeglobals --group General --key TerminalApplication 2>/dev/null)
+            break
+        fi
+    done
+    read -r line _ <<<"$line"
+    [ -n "$line" ] || return 1
+    printf '%s\n' "$line"
+}
+
+# The terminal to open: TERMINAL when set, else the first one found, in the
+# order the desktop in use would pick - KDE's own choice first, when it is a
+# terminal known here; "flatpak run ..." or any other leaves the order as it is.
+# So does TERMINAL_ARGS: written for the terminal the order gives (Konsole, on
+# KDE, before 2.1.0), its options may stop another one from starting, with no
+# window to say so.
+pick_terminal() {
+    local candidate
+    local -a order
+    if [ -n "$TERMINAL" ]; then
+        command -v "$TERMINAL" 2>/dev/null
+        return
+    fi
+    case "${XDG_CURRENT_DESKTOP:-}" in
+        *KDE*) order=(konsole ptyxis gnome-terminal kgx) ;;
+        *)     order=(ptyxis gnome-terminal kgx konsole) ;;
+    esac
+    if [ "${#TERMINAL_ARGS[@]}" -eq 0 ] && candidate=$(kde_terminal) && known_terminal "$candidate"; then
+        order=("$candidate" "${order[@]}")
+    fi
+    order+=(xfce4-terminal alacritty kitty foot x-terminal-emulator xterm ghostty)
+    for candidate in "${order[@]}"; do
+        command -v "$candidate" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+# Fills cmd with the command line that opens TERM on DIR and runs claude there,
+# with ARGS. Each terminal has its own way of saying both; the directory is only
+# for the window title and the first prompt, the cd itself is done by --run
+# either way. Only konsole is seen on a real desktop; the others ran on a
+# virtual screen (Xvfb), foot only by its --help.
+#
+# Konsole expands $NAME in the arguments of -e and in --workdir, and has no
+# escape for it: "\$" keeps its backslash. Konsole 26.08 opened a folder named
+# "zz$BCX" as ".../zz/../plain". So when the directory or an argument holds a
+# "$", every one of them goes percent-encoded after --run-encoded, and the
+# terminal is opened on the nearest folder above that holds none.
+terminal_cmd() {
+    local term="$1" dir="$2" arg; shift 2
+    local -a how run=(--run "$dir" "$@")
+    if [[ $dir$* == *\$* ]]; then
+        run=(--run-encoded)
+        for arg in "$dir" "$@"; do
+            arg=${arg//%/%25}
+            run+=("${arg//\$/%24}")
+        done
+        case "$dir" in *\$*) dir=${dir%%\$*}; dir=${dir%/*}; dir=${dir:-/} ;; esac
+    fi
+    case "${term##*/}" in
+        konsole)            how=(--workdir "$dir" -e) ;;
+        ptyxis)             how=(--new-window --working-directory="$dir" --) ;;
+        gnome-terminal|kgx) how=(--working-directory="$dir" --) ;;
+        xfce4-terminal)     how=(--working-directory="$dir" -x) ;;
+        alacritty)          how=(--working-directory "$dir" -e) ;;
+        kitty)              how=(--directory "$dir") ;;
+        foot)               how=(--working-directory="$dir") ;;
+        # xterm, ghostty, and Debian's x-terminal-emulator, which must accept -e.
+        *)                  how=(-e) ;;
+    esac
+    cmd=("$term" "${TERMINAL_ARGS[@]}" "${how[@]}" "$SELF" "${run[@]}")
+}
+
+# Read, write or drop the shortcut Dolphin gives the menu entry. This only edits
+# dolphinui.rc, and the entry's label - nothing of it runs when the entry is
+# clicked or the keys are pressed; Dolphin does that on its own, against the
+# current selection or, when nothing is selected, against the folder on screen.
+# KIO checks the entry's MimeType against the selection at that moment: with a
+# file selected, the keys do nothing.
+#
+# The label carries the keys because the context menu does not: Dolphin builds
+# the menu from its own copy of the action, which has no shortcut. Qt shows
+# what follows a tab in an action's text in the shortcut column, which is how
+# Dolphin itself writes "Middle Click" next to an application; the .desktop
+# spells that tab \t. Setting the same keys again only rewrites the label.
+shortcut() {
+    command -v python3 >/dev/null 2>&1 || {
+        msg "python3 is needed to read or write $DOLPHIN_RC"
+        return 2
+    }
+    # -I: neither the current directory nor the PYTHON* variables reach
+    # sys.path. "--doctor" run from a project holding a re.py imported that
+    # file instead of the standard module, and ran it.
+    python3 -I - "$1" "$DOLPHIN_RC" "$MENU_ACTION" "${2:-}" "$MENU_FILE" "$MENU_ACTION_KEY" <<'PY'
+import os
+import re
+import shutil
+import sys
+import xml.dom.minidom as minidom
+
+mode, path, name, keys, menu, action_key = sys.argv[1:7]
+prefix = "servicemenu_batclaude-"
+
+# No version attribute, on purpose. KXmlGuiVersionHandler keeps the document
+# with the highest version and merges the <ActionProperties> of the others into
+# it; with no version here, Dolphin's own built-in dolphinui.rc always wins and
+# this shortcut is merged into it, whatever version Dolphin is at.
+TEMPLATE = (
+    '<?xml version="1.0"?>\n'
+    '<!DOCTYPE gui SYSTEM "kpartgui.dtd">\n'
+    '<gui name="dolphin">\n'
+    ' <ActionProperties scheme="Default"/>\n'
+    '</gui>\n'
+)
+
+
+def kids(node, tag):
+    return [n for n in node.childNodes
+            if n.nodeType == n.ELEMENT_NODE and n.tagName.lower() == tag]
+
+
+def entries(doc):
+    """Every <Action> of every <ActionProperties>, with the element holding it."""
+    return [(holder, entry)
+            for holder in kids(doc.documentElement, "actionproperties")
+            for entry in kids(holder, "action")]
+
+
+def named(doc):
+    return [entry for _, entry in entries(doc) if entry.getAttribute("name") == name]
+
+
+def ours(entry):
+    return entry.getAttribute("name").startswith(prefix)
+
+
+def blank(node):
+    """True for the indent between two elements."""
+    return node is not None and node.nodeType == node.TEXT_NODE and not node.data.strip()
+
+
+def has_more_than_actions(doc):
+    """True once Dolphin has written its menus and toolbars into the file."""
+    return any(n.nodeType == n.ELEMENT_NODE and n.tagName.lower() != "actionproperties"
+               for n in doc.documentElement.childNodes)
+
+
+def action_properties(doc):
+    found = kids(doc.documentElement, "actionproperties")
+    if found:
+        return found[0]
+    holder = doc.createElement("ActionProperties")
+    holder.setAttribute("scheme", "Default")
+    doc.documentElement.appendChild(holder)
+    return holder
+
+
+def replace(target, write):
+    """Write through a temporary file, keeping the mode of the one replaced -
+    KIO ignores a service menu that is not executable."""
+    tmp = target + ".batclaude-new"
+    with open(tmp, "w", encoding="utf-8") as out:
+        write(out)
+    if os.path.exists(target):
+        shutil.copymode(target, tmp)
+    os.replace(tmp, target)
+
+
+def label(keys):
+    """Write KEYS after a tab in each Name of the entry, or drop them."""
+    if not os.path.exists(menu):
+        return
+    with open(menu, encoding="utf-8") as src:
+        lines = src.read().split("\n")
+    group = None
+    changed = False
+    for i, line in enumerate(lines):
+        if line.startswith("["):
+            group = line.strip()
+            continue
+        match = re.match(r"(Name(?:\[[^]]*\])?=)(.*)$", line)
+        if group != "[Desktop Action %s]" % action_key or not match:
+            continue
+        text = match.group(2).split("\\t")[0]
+        if keys:
+            text += "\\t" + keys.replace("\\", "\\\\")
+        if match.group(1) + text != line:
+            lines[i] = match.group(1) + text
+            changed = True
+    if changed:
+        replace(menu, lambda out: out.write("\n".join(lines)))
+
+
+def prolog():
+    """The text before the root element - XML declaration, DOCTYPE - as the
+    file spells it, or as TEMPLATE does for a new file. minidom would write
+    it back on one line, in its own spelling: with the file's own, removing
+    the shortcut gives back the file Dolphin wrote, byte for byte."""
+    text = TEMPLATE
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as src:
+            text = src.read()
+    head = re.match(r"(?:\s+|<\?.*?\?>|<!--.*?-->|<!DOCTYPE[^\[>]*(?:\[.*?\])?\s*>)*",
+                    text, re.S).group(0)
+    return head if text[len(head):].startswith("<") else None
+
+
+def save(doc, backup):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    kept = path + ".before-batclaude"
+    if backup and os.path.exists(path) and not os.path.exists(kept):
+        shutil.copyfile(path, kept)
+    head = prolog()
+
+    def write(out):
+        if head is None:
+            doc.writexml(out)
+        else:
+            out.write(head)
+            doc.documentElement.writexml(out)
+        out.write("\n")
+    replace(path, write)
+
+
+if mode == "get":
+    if os.path.exists(path):
+        for entry in named(minidom.parse(path))[:1]:
+            print(entry.getAttribute("shortcut"))
+    sys.exit(0)
+
+if mode == "set":
+    if os.path.exists(path):
+        doc = minidom.parse(path)
+        found = named(doc)
+        # Already there: a reinstall must not rewrite Dolphin's file, nor take
+        # a "before" copy that already holds this very shortcut.
+        if any(entry.getAttribute("shortcut") == keys for entry in found):
+            label(keys)
+            print(keys)
+            sys.exit(0)
+        # Worth a backup only when the file holds more than this project's own
+        # entries - the one written here on a fresh install is not worth one -
+        # and none of them yet: a file that already has one is no longer
+        # Dolphin's state from before this project.
+        keep_a_copy = (not any(ours(entry) for _, entry in entries(doc))
+                       and (has_more_than_actions(doc) or bool(entries(doc))))
+    else:
+        doc = minidom.parseString(TEMPLATE)
+        found = []
+        keep_a_copy = False
+    if not found:
+        holder = action_properties(doc)
+        entry = doc.createElement("Action")
+        entry.setAttribute("name", name)
+        # Before the indent that closes the element, if there is one, so that
+        # removing the entry with the indent before it gives the file back.
+        tail = holder.lastChild
+        if blank(tail):
+            holder.insertBefore(doc.createTextNode("\n  "), tail)
+            holder.insertBefore(entry, tail)
+        else:
+            holder.appendChild(doc.createTextNode("\n  "))
+            holder.appendChild(entry)
+            holder.appendChild(doc.createTextNode("\n "))
+        found = [entry]
+    for entry in found:
+        entry.setAttribute("shortcut", keys)
+    save(doc, backup=keep_a_copy)
+    label(keys)
+    print(keys)
+    sys.exit(0)
+
+if mode == "remove":
+    label("")
+    if not os.path.exists(path):
+        sys.exit(0)
+    doc = minidom.parse(path)
+    gone = [(holder, entry) for holder, entry in entries(doc) if ours(entry)]
+    if not gone:
+        sys.exit(0)
+    for holder, entry in gone:
+        if blank(entry.previousSibling):
+            holder.removeChild(entry.previousSibling)
+        holder.removeChild(entry)
+        entry.unlink()
+    # Drop the file only when it holds nothing but the entries just removed -
+    # once Dolphin has rewritten it, it also carries the menus and the toolbar.
+    if not has_more_than_actions(doc) and not entries(doc):
+        os.remove(path)
+        print("removed " + path)
+    else:
+        save(doc, backup=False)
+        print("cleaned " + path)
+    sys.exit(0)
+
+sys.exit("claude-here: unknown shortcut mode " + mode)
+PY
+}
+
+# True when VERSION (as program_version prints it) is a Dolphin older than
+# 26.04, the first that gives service menu entries a shortcut. Unknown: false.
+dolphin_too_old() {
+    local v="${1##* }" major minor
+    major=${v%%.*}; v=${v#*.}; minor=${v%%.*}
+    case "$major$minor" in ''|*[!0-9]*) return 1 ;; esac
+    [ $(( 10#$major * 100 + 10#$minor )) -lt 2604 ]
+}
+
+# Keys set for a Dolphin that cannot use them would still be written into the
+# label, and the menu would show a shortcut that does nothing. An unknown
+# version is let through: the keys were asked for by name.
+shortcut_usable() {
+    local version
+    if ! command -v dolphin >/dev/null 2>&1; then
+        msg "no shortcut set: dolphin was not found"
+        return 1
+    fi
+    version=$(program_version dolphin)
+    if dolphin_too_old "$version"; then
+        msg "no shortcut set: Dolphin ${version##* } gives service menu entries no shortcut before 26.04"
+        return 1
+    fi
+}
+
+# Typed in a terminal, not run by install.sh, which says it itself: a Dolphin
+# already open keeps the keys it read at start, and may write its own copy of
+# dolphinui.rc back over this one. Only this user's: another account's Dolphin
+# reads its own file.
+restart_hint() {
+    if [ -t 1 ] && pgrep -x -u "$(id -u)" dolphin >/dev/null 2>&1; then
+        msg "Dolphin is running: close every window and open a new one for the change to apply."
+    fi
+}
+
+shortcut_report() {
+    local version="$1" keys rc shown
+    if ! command -v dolphin >/dev/null 2>&1; then
+        printf 'none (no Dolphin)'
+        return
+    fi
+    # Whatever the file holds, and whether python3 can read it or not: that
+    # Dolphin reads no shortcut there, and suggesting one would mislead.
+    if dolphin_too_old "$version"; then
+        printf 'none - Dolphin %s gives service menus no shortcut before 26.04' "${version##* }"
+        return
+    fi
+    keys=$(shortcut get 2>/dev/null); rc=$?
+    if [ "$rc" -eq 2 ]; then
+        printf 'unknown (python3 missing)'
+        return
+    elif [ "$rc" -ne 0 ]; then
+        printf 'unknown (%s could not be read)' "$DOLPHIN_RC"
+        return
+    fi
+    if [ -z "$keys" ]; then
+        printf "none set - claude-here --shortcut 'Ctrl+Meta+C'"
+    else
+        printf '%s  (Dolphin, %s)' "$keys" "$MENU_ACTION"
+    fi
+    # Unticked, the entry gets no action at all; and the next time the
+    # shortcuts dialog is opened, Dolphin drops its shortcut for good.
+    if grep -qs "^${MENU_ACTION_KEY}=false" "$SERVICEMENU_RC"; then
+        printf '\n               DEAD: the entry is unticked in Dolphin > Configure Dolphin > Context Menu'
+    fi
+    # A shortcut changed in Dolphin's own dialog leaves the label behind. The
+    # label keeps the .desktop escapes: "\\" there is the backslash key.
+    [ -e "$MENU_FILE" ] || return
+    shown=$(sed -n 's/^Name=.*\\t//p' "$MENU_FILE")
+    shown=${shown//\\\\/\\}
+    if [ "$shown" != "$keys" ]; then
+        printf "\n               the menu shows '%s' - run: claude-here --shortcut '%s'" \
+            "${shown:-no keys}" "${keys:-none}"
+    fi
+}
+
+# Keeps the window open, as HOLD says for STATUS. WHY is said first, if any;
+# when claude never started, the lines above have already said why.
+hold_window() {
+    local status="$1" why="${2:-}"
+    case "$HOLD" in
+        never)  return ;;
+        always) ;;
+        *)      [ "$status" -ne 0 ] || return ;;
+    esac
+    printf '\n[claude-here] %sPress Enter to close.' "${why:+$why }"
+    read -r _ || true
+}
+
+# Second half: this runs inside the terminal window.
+run_here() {
+    local dir="$1"; shift
+    local bin rc status title
+
+    cd -- "$dir" || { printf '[claude-here] cannot enter %s\n' "$dir"; hold_window 1; exit 1; }
+
+    bin=$(find_claude); rc=$?
+    if [ "$rc" -ne 0 ]; then
+        if [ "$rc" -eq 2 ]; then
+            printf '[claude-here] CLAUDE_BIN is set to %s, which is not executable.\n' "$CLAUDE_BIN"
+            printf '              Fix it in %s, or empty it to search again.\n' "$CONFIG"
+        else
+            printf '[claude-here] the claude command was not found.\n'
+            printf '              Install Claude Code, or set CLAUDE_BIN in %s\n' "$CONFIG"
+        fi
+        hold_window 127
+        exit 127
+    fi
+
+    # A claude installed by npm is a node script: under nvm, node sits next to
+    # it and nowhere else in PATH. Not twice when its directory already leads,
+    # as ~/.local/bin does: the session would inherit the doubled entry.
+    case "$PATH:" in
+        "${bin%/*}:"*) ;;
+        *) PATH="${bin%/*}:$PATH"; export PATH ;;
+    esac
+
+    # A folder name may hold control characters; in a title escape they would
+    # end it early and reach the terminal as commands.
+    # The root has no last component: it is named in full.
+    title=${dir##*/}
+    title=${title:-$dir}
+    printf '\033]0;claude - %s\007' "${title//[[:cntrl:]]/?}"
+    "$bin" "${CLAUDE_ARGS[@]}" "$@"
+    status=$?
+    hold_window "$status" "claude exited with status $status."
+    exit "$status"
+}
+
+# First half: this runs from the menu, and only opens the window.
+launch() {
+    local dir="$1"; shift
+    local term
+    local -a cmd
+
+    if ! term=$(pick_terminal); then
+        if [ -n "$TERMINAL" ]; then
+            fail_gui "terminal '$TERMINAL' not found - fix TERMINAL in $CONFIG"
+        fi
+        fail_gui "no terminal found - install konsole, ptyxis or gnome-terminal, or set TERMINAL in $CONFIG"
+    fi
+    terminal_cmd "$term" "$dir" "$@"
+
+    # Detached, so closing the file manager does not take the session down.
+    setsid -f "${cmd[@]}" >/dev/null 2>&1 || exec "${cmd[@]}"
+}
+
+# The first line of PROGRAM --version. Dolphin and plasmashell are Qt programs:
+# with no display to open (an SSH session, a TTY), even --version aborts, core
+# dump included. Dolphin answers on Qt's offscreen platform; plasmashell
+# crashes on it too, so it is only asked from a graphical session. Nautilus
+# (51) prints nothing and fails without a display, after reaching for Tracker
+# on the session bus.
+program_version() {
+    local out
+    command -v "$1" >/dev/null 2>&1 || { printf 'not found'; return; }
+    if [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+        case "$1" in
+            dolphin)     out=$(QT_QPA_PLATFORM=offscreen dolphin --version 2>/dev/null | head -1) ;;
+            plasmashell|nautilus)
+                         printf 'installed (no graphical session to ask its version)'; return ;;
+            *)           out=$("$1" --version 2>/dev/null | head -1) ;;
+        esac
+    else
+        out=$("$1" --version 2>/dev/null | head -1)
+    fi
+    printf '%s' "${out:-installed, version unknown}"
+}
+
+# exec, or NOT EXECUTABLE: KIO and Nautilus both skip an entry without the bit.
+exec_state() {
+    if [ -x "$1" ]; then printf 'exec'; else printf 'NOT EXECUTABLE'; fi
+}
+
+doctor() {
+    local bin menu rc term err dolphin kde found=0
+    local -a cmd
+    printf 'claude-here %s (%s)\n' "$VERSION" "$SELF"
+    if [ ! -r "$CONFIG" ]; then
+        printf '  config       %s   (absent, defaults in use)\n' "$CONFIG"
+    elif ! err=$(bash -n "$CONFIG" 2>&1); then
+        printf '  config       %s   SYNTAX ERROR, ignored (defaults in use):\n' "$CONFIG"
+        err=${err%%$'\n'*}
+        printf '               %s\n' "${err#"$CONFIG": }"
+    else
+        printf '  config       %s\n' "$CONFIG"
+    fi
+    if ! term=$(pick_terminal); then
+        printf '  terminal     %s\n' "${TERMINAL:-none} NOT FOUND"
+    elif [ -n "$TERMINAL" ]; then
+        printf '  terminal     %s\n' "$term"
+    elif ! kde=$(kde_terminal); then
+        printf '  terminal     %s   (found, TERMINAL is empty)\n' "$term"
+    elif [ "$term" = "$(command -v "$kde")" ]; then
+        printf "  terminal     %s   (KDE's default terminal, TERMINAL is empty)\n" "$term"
+    else
+        printf '  terminal     %s   (found, TERMINAL is empty)\n' "$term"
+        if ! known_terminal "$kde"; then
+            printf "               KDE's default terminal '%s' is not one claude-here knows - set TERMINAL in the config\n" "$kde"
+        elif ! command -v "$kde" >/dev/null 2>&1; then
+            printf "               KDE's default terminal '%s' was not found\n" "$kde"
+        else
+            printf "               KDE's default terminal '%s' is left aside while TERMINAL_ARGS is set - set TERMINAL too\n" "$kde"
+        fi
+    fi
+    bin=$(find_claude); rc=$?
+    if [ "$rc" -eq 0 ]; then
+        printf '  claude       %s (%s)\n' "$bin" "$(PATH="${bin%/*}:$PATH" "$bin" --version 2>/dev/null | head -1)"
+    elif [ "$rc" -eq 2 ]; then
+        printf '  claude       CLAUDE_BIN=%s is not executable\n' "$CLAUDE_BIN"
+    else
+        printf '  claude       NOT FOUND\n'
+    fi
+    # %q, so that a string where an array was meant shows as one argument.
+    if [ "${#CLAUDE_ARGS[@]}" -gt 0 ]; then
+        printf '  claude args '; printf ' %q' "${CLAUDE_ARGS[@]}"; printf '\n'
+    fi
+    case "$HOLD" in
+        always|error|never) printf '  hold         %s\n' "$HOLD" ;;
+        *) printf "  hold         %s   UNKNOWN, 'error' applies (always, error or never)\n" "$HOLD" ;;
+    esac
+    printf '  desktop      %s\n' "${XDG_CURRENT_DESKTOP:-unknown}"
+    printf '  plasma       %s\n' "$(program_version plasmashell)"
+    dolphin=$(program_version dolphin)
+    printf '  dolphin      %s\n' "$dolphin"
+    printf '  nautilus     %s\n' "$(program_version nautilus)"
+    printf '  menu entries\n'
+    for menu in "$DATA_HOME"/kio/servicemenus/batclaude-*.desktop; do
+        [ -e "$menu" ] || continue
+        found=1
+        printf '    %s  %s  mime=%s\n' "$(exec_state "$menu")" "$menu" "$(sed -n 's/^MimeType=//p' "$menu")"
+    done
+    for menu in "$DATA_HOME"/nautilus/scripts/*; do
+        grep -qs '^# batclaude' "$menu" || continue
+        found=1
+        printf '    %s  %s\n' "$(exec_state "$menu")" "$menu"
+    done
+    [ "$found" -eq 1 ] || printf '    none installed - run ./install.sh\n'
+    if [ -e "$MENU_FILE" ]; then
+        if [ -r "$ICON_FILE" ]; then
+            printf '  icon         %s\n' "$ICON_FILE"
+        else
+            printf '  icon         %s MISSING - run ./install.sh\n' "$ICON_FILE"
+        fi
+    fi
+    printf '  shortcut     %s\n' "$(shortcut_report "$dolphin")"
+    if [ -n "$term" ]; then
+        terminal_cmd "$term" "$PWD"
+        printf '  would run   '; printf ' %q' "${cmd[@]}"; printf '\n'
+    fi
+}
+
+usage() {
+    sed -n '2,8p' "$SELF" | sed 's/^# \{0,1\}//'
+}
+
+case "${1:-}" in
+    --run|--run-encoded)
+        # Every argument percent-encoded: see terminal_cmd.
+        if [ "$1" = --run-encoded ]; then
+            args=()
+            for arg in "${@:2}"; do args+=("$(decode_url "$arg")"); done
+            set -- "$1" "${args[@]}"
+        fi
+        shift
+        dir="${1:-$PWD}"
+        [ $# -gt 0 ] && shift
+        run_here "$dir" "$@"
+        ;;
+    --shortcut)
+        shift
+        case "${1:-}" in
+            "")     shortcut get ;;
+            none)   shortcut remove && restart_hint ;;
+            # No key combination starts with "-" and goes on ("-" alone is the
+            # Minus key): "--shortcut -h" would have been written as the keys.
+            -?*)    msg "not a key combination: '$1' - e.g. claude-here --shortcut 'Ctrl+Meta+C'"; exit 2 ;;
+            *)      shortcut_usable && shortcut set "$1" && restart_hint ;;
+        esac
+        ;;
+    --doctor) doctor ;;
+    --version) printf 'claude-here %s\n' "$VERSION" ;;
+    -h|--help) usage ;;
+    # Typed in a terminal, not given by a menu: no dialog for this one.
+    -*) msg "unknown option: $1"; usage >&2; exit 2 ;;
+    *)
+        target="${1:-}"
+        [ $# -gt 0 ] && shift
+        dir=$(resolve_dir "$target"); rc=$?
+        if [ "$rc" -eq 2 ]; then
+            fail_gui "cannot enter '$dir': permission denied"
+        elif [ "$rc" -ne 0 ]; then
+            fail_gui "no local directory to open for '${target:-$PWD}'"
+        fi
+        launch "$dir" "$@"
+        ;;
+esac

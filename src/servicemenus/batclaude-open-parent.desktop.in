@@ -1,0 +1,20 @@
+[Desktop Entry]
+# Optional companion entry: right-clicking a file opens Claude Code on the
+# folder that holds it. Installed only by ./install.sh --with-files, because it
+# shows up on every file. One file at a time: with %f, KIO starts one window
+# per selected file, and ten files of one folder would open it ten times.
+Type=Application
+Name=Claude Code
+Icon=batclaude
+TryExec=@BIN@
+Exec=@BIN_EXEC@ %f
+MimeType=all/allfiles;
+X-KDE-MaxNumberOfUrls=1
+Actions=openClaudeParent;
+X-KDE-AuthorizeAction=shell_access
+
+[Desktop Action openClaudeParent]
+Name=Open Claude Code in this folder
+Name[fr]=Ouvrir Claude Code dans ce dossier
+Icon=batclaude
+Exec=@BIN_EXEC@ %f

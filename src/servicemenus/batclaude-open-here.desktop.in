@@ -1,0 +1,28 @@
+[Desktop Entry]
+# Dolphin (and the Plasma folder view) read this straight from
+# ~/.local/share/kio/servicemenus/. Type=Application is the format KF6 wants;
+# the top-level Exec is there because KService rejects an application entry
+# without one, while the menu itself shows the actions below.
+# Icon names the Claude symbol that install.sh puts in the hicolor theme under
+# ~/.local/share/icons. The action's Name is rewritten by claude-here
+# --shortcut, which adds the keys after a \t so that the menu shows them.
+# With %f, KIO starts one window per selected folder: past 5 the entry is
+# left out of the menu and the shortcut does nothing, as Dolphin's own "Open
+# Terminal Here" asks first past 5. A Ctrl+A on a folder of folders would
+# otherwise open a terminal and a claude session for each one.
+Type=Application
+Name=Claude Code
+Icon=batclaude
+TryExec=@BIN@
+Exec=@BIN_EXEC@ %f
+MimeType=inode/directory;
+X-KDE-MaxNumberOfUrls=5
+Actions=openClaudeHere;
+X-KDE-Priority=TopLevel
+X-KDE-AuthorizeAction=shell_access
+
+[Desktop Action openClaudeHere]
+Name=Open Claude Code here
+Name[fr]=Ouvrir Claude Code ici
+Icon=batclaude
+Exec=@BIN_EXEC@ %f

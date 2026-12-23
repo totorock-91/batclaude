@@ -1,0 +1,12 @@
+#!/bin/sh
+# batclaude - Nautilus script, shown under Scripts in the context menu.
+# Installed by ./install.sh under ~/.local/share/nautilus/scripts/, where the
+# file name is the label of the entry.
+#
+# Nautilus lists the local paths of the selection, one per line, and gives the
+# URI of the folder on screen. The first selected item wins, else the folder
+# shown; claude-here opens a file's parent and refuses anything not local.
+
+target=$(printf '%s\n' "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" | head -n 1)
+[ -n "$target" ] || target=${NAUTILUS_SCRIPT_CURRENT_URI:-$PWD}
+exec "@BIN@" "$target"

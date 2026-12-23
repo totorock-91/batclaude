@@ -1,0 +1,28 @@
+# batclaude - settings for claude-here.
+# Copied to ~/.config/batclaude/config on first install, never overwritten
+# afterwards. It is sourced as bash, so arrays work.
+
+# Terminal to open. Empty means: on KDE, the one set in System Settings >
+# Default Applications, when it is one of those below; else the first one
+# found: konsole on KDE, ptyxis, gnome-terminal or kgx on GNOME, then
+# xfce4-terminal, alacritty, kitty, foot, x-terminal-emulator, xterm, ghostty.
+# Those are given their own options; any other terminal gets "-e COMMAND".
+#TERMINAL=konsole
+
+# Extra terminal options, e.g. a profile or a geometry. They are written for
+# one terminal: with TERMINAL empty, KDE's default terminal is then left
+# aside, and they go to the first one found.
+#TERMINAL_ARGS=(--profile Claude)
+
+# Absolute path to the claude binary. Empty means: look it up in PATH, then in
+# the usual install locations.
+#CLAUDE_BIN=
+
+# Options always passed to claude, e.g. a model or permission mode.
+#CLAUDE_ARGS=(--model opus)
+
+# What happens once claude exits:
+#   error  (default) keep the window only when claude failed
+#   always keep the window every time
+#   never  close the window immediately
+#HOLD=error
