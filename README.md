@@ -43,6 +43,10 @@ cd batclaude
 ./install.sh
 ```
 
+Ou, sans git, avec l'archive de la dernière
+[release](https://github.com/totorock-91/batclaude/releases/latest) : l'extraire,
+puis `./install.sh` dans son dossier.
+
 Les options :
 
 ```sh
@@ -347,7 +351,7 @@ lancée depuis Dolphin : c'est KIO qui l'écrit, et il n'est pas touché.
 ## Versions
 
 Le numéro est dans `src/bin/claude-here` (`claude-here --version`) ; chaque
-version a son étiquette git (`v2.1.4`).
+version a son étiquette git (`v2.1.4`) et, depuis celle-ci, sa release GitHub.
 
 | version | date | ce qui a changé |
 |---|---|---|
