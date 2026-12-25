@@ -251,7 +251,7 @@ if [ "$KDE" -eq 1 ]; then
     # Only keys that were really written: without python3, or on a Dolphin
     # too old, the warning above already said there is none.
     if [ -n "$SHORTCUT_NOW" ]; then
-        printf 'Or press %s inside Dolphin, on the folder shown or on the selected folders.\n' "$SHORTCUT_NOW"
+        printf 'Or select it, and press %s.\n' "$SHORTCUT_NOW"
     fi
     printf 'A Dolphin already running must be closed and reopened first.\n'
 fi

@@ -11,7 +11,7 @@ lui : un script et une entrée de menu.
 
 | système | menu | raccourci | terminal par défaut | vérifié |
 |---|---|---|---|---|
-| Bazzite KDE (Plasma 6.8, Dolphin 26.08 et 26.12) | Dolphin | Ctrl+Meta+C | Konsole | oui, à l'écran avec Dolphin 26.08 ; avec 26.12, l'action du raccourci vue sous son nom par D-Bus |
+| Bazzite KDE (Plasma 6.8, Dolphin 26.08 et 26.12) | Dolphin | Ctrl+Meta+C | Konsole | oui, à l'écran avec Dolphin 26.08 ; avec 26.12, vrais Dolphin et Konsole sur un écran virtuel |
 | Kubuntu 26.10 (Dolphin 26.08) | Dolphin | Ctrl+Meta+C | Konsole | en conteneur : vrais Dolphin et Konsole sur un écran virtuel |
 | Kubuntu 26.04 LTS (Dolphin 25.12) | Dolphin | non | Konsole | en conteneur, scripts seuls |
 | Kubuntu 24.04 LTS (Plasma 5.27, Dolphin 23.08) | Dolphin | non | Konsole | en conteneur, scripts seuls |
@@ -21,12 +21,14 @@ lui : un script et une entrée de menu.
 « En conteneur, scripts seuls » : l'installation, la désinstallation et la
 commande lancée ont été jouées dans des conteneurs Ubuntu 24.04, 26.04 et
 26.10 (et la branche de développement de la future 27.04), avec de faux
-terminaux qui enregistrent ce qu'ils reçoivent ; aucune fenêtre ne s'y ouvre. Sur Ubuntu 26.10, les paquets d'Ubuntu ont en plus
-tourné sur un écran virtuel (Xvfb), pilotés par une souris et un clavier
-simulés : le clic droit dans Dolphin et dans Nautilus, l'entrée de menu, le
-raccourci, puis la vraie Konsole, le vrai Ptyxis et les autres terminaux, qui
-ouvrent `claude` dans le bon dossier. Ce n'est pas une session de bureau
-complète : ni Plasma, ni GNOME Shell, ni Wayland.
+terminaux qui enregistrent ce qu'ils reçoivent ; aucune fenêtre ne s'y ouvre.
+Sur Ubuntu 26.10, les paquets d'Ubuntu ont en plus tourné sur un écran virtuel
+(Xvfb), pilotés par une souris et un clavier simulés : le clic droit dans
+Dolphin et dans Nautilus, l'entrée de menu, le raccourci, puis la vraie Konsole,
+le vrai Ptyxis et les autres terminaux, qui ouvrent `claude` dans le bon
+dossier. Sur Bazzite, Dolphin 26.12 et Konsole ont été pilotés de même, sous un
+KWin Wayland sans écran. Ce n'est pas une session de bureau complète : ni
+Plasma, ni GNOME Shell.
 
 Le raccourci demande Dolphin 26.04 ou plus récent, compilé avec KIO 6.24 ou
 plus ; ailleurs, l'entrée de menu marche seule.
@@ -111,7 +113,7 @@ Ou, dans Dolphin, **Ctrl + Meta + C** (Meta = la touche Windows) :
 
 | ce qui est sélectionné | ce qui s'ouvre |
 |---|---|
-| rien | le dossier affiché — sur l'écran de Bazzite, dès le premier appui ; si rien ne s'ouvre, cliquer un élément puis dans le vide, et recommencer (voir « Ce qu'il faut savoir ») |
+| rien | le dossier affiché, si Dolphin l'a donné à l'entrée, ce qu'il ne fait pas toujours (voir « Ce qu'il faut savoir ») ; un clic droit dans le dossier, lui, marche à tous les coups |
 | un dossier | ce dossier |
 | deux à cinq dossiers | une fenêtre par dossier |
 | plus de cinq dossiers | rien |
@@ -125,6 +127,9 @@ claude-here ~/Documents/projet   # un dossier
 claude-here fichier.py           # le dossier qui contient le fichier
 claude-here . --continue         # les arguments en trop vont à claude
 ```
+
+Sans écran où ouvrir une fenêtre (par SSH, dans une console), il ne lance rien
+et donne la commande à taper.
 
 ## À quoi ça ressemble
 
@@ -148,9 +153,13 @@ claude-here --shortcut none            # l'enlever
 ```
 
 Il se change aussi à la main dans Dolphin : **Configuration → Configurer les
-raccourcis**, catégorie *Actions du menu contextuel*, entrée *Ouvrir Claude Code
-ici*. Dans les deux cas le changement ne prend effet qu'au prochain démarrage de
-Dolphin, ce que la commande rappelle si Dolphin tourne.
+raccourcis de clavier**, catégorie *Actions de menu contextuel*, entrée *Ouvrir
+Claude Code ici*. Dans les deux cas le changement ne prend effet qu'au prochain
+démarrage de Dolphin, ce que la commande rappelle si Dolphin tourne.
+
+Les touches s'écrivent avec leurs noms anglais, `Ctrl`, `Shift`, `Alt` et
+`Meta`, même si Dolphin affiche *Maj*. Un autre nom est refusé : Dolphin
+laisserait tomber toute la combinaison, que le menu afficherait quand même.
 
 Sur un Dolphin plus ancien que 26.04, `claude-here --shortcut TOUCHES` refuse :
 Dolphin n'en ferait rien, et le menu afficherait quand même les touches.
@@ -162,7 +171,7 @@ lui-même. `claude-here --shortcut` met le libellé à jour en même temps que l
 raccourci ; un changement fait dans la fenêtre de Dolphin, lui, laisse les
 anciennes touches affichées. `claude-here --doctor` repère l'écart et donne la
 commande qui le corrige. Pour la même raison, la fenêtre *Configurer les
-raccourcis* montre les touches à la suite du nom de l'action.
+raccourcis clavier* montre les touches à la suite du nom de l'action.
 
 ## Réglages
 
@@ -179,7 +188,9 @@ ensuite.
 | `HOLD` | `error` | garder la fenêtre après la sortie : `always`, `error`, `never` |
 
 Une valeur vide vaut le défaut, pour chaque réglage : `CLAUDE_ARGS=`, écrit
-comme `CLAUDE_BIN=`, ne passe pas d'argument vide à `claude`.
+comme `CLAUDE_BIN=`, ne passe pas d'argument vide à `claude`. Seul ce fichier
+compte : une variable `TERMINAL` ou `HOLD` exportée par la session n'est pas
+lue, et `claude` la reçoit telle quelle.
 
 Un fichier que bash refuse (une parenthèse ou un guillemet non fermé) est
 ignoré en entier : les valeurs par défaut s'appliquent, et `claude-here
@@ -256,26 +267,34 @@ lancée depuis Dolphin : c'est KIO qui l'écrit, et il n'est pas touché.
   `install.sh` ne sait pas le vérifier.
 - **Le raccourci n'est pas global, et ne peut pas l'être utilement.** Dolphin
   n'expose aucun moyen de lui demander le dossier qu'il affiche : son interface
-  D-Bus sait lui dire d'ouvrir un dossier, jamais dire lequel est ouvert. Un
-  raccourci de bureau n'aurait donc aucun dossier sur lequel s'ouvrir. Passer
-  par Dolphin, c'est le laisser répondre à la question à notre place.
+  D-Bus sait ouvrir un dossier, ou dire si un dossier donné est ouvert, jamais
+  lequel est à l'écran. Un raccourci de bureau n'aurait donc aucun dossier sur
+  lequel s'ouvrir. Passer par Dolphin, c'est le laisser répondre à la question à
+  notre place.
 - **Le raccourci ne fait rien quand un fichier est sélectionné.** Au moment
   de l'appui, KIO compare la sélection au type que déclare l'entrée — des
   dossiers — et ne lance rien si un seul élément n'en est pas un.
   Désélectionner, et il ouvre le dossier affiché.
-- **Rien de sélectionné : le dossier affiché, en principe dès le premier
-  appui.** Sur l'écran de Bazzite (Dolphin 26.08, Wayland), dans une fenêtre
-  sans rien de sélectionné, les touches ont ouvert le dossier affiché du
-  premier coup. Ailleurs, ce n'était pas le cas : Dolphin ne donne le dossier
-  affiché à ses entrées de menu que lorsque la sélection change
-  (`slotSelectionChanged` est le seul endroit qui les renseigne, dans le code
-  de Dolphin 26.08), et sur le Dolphin de Kubuntu 26.10 piloté sur un écran
-  virtuel, comme sur celui de Bazzite lancé hors écran, les touches ne
-  faisaient rien, sans message, juste après l'ouverture d'une fenêtre ou
-  l'entrée dans un dossier. D'où vient la différence n'est pas établi. Si
-  rien ne s'ouvre : cliquer un élément puis dans le vide (ou faire un clic
-  droit dans le dossier), et recommencer ; un dossier sélectionné, lui, marche
-  toujours. batclaude ne peut rien y changer depuis son entrée de menu.
+- **Rien de sélectionné : le raccourci dépend de ce qui a précédé.** Dolphin
+  ne donne le dossier affiché à ses entrées de menu que lorsque la sélection
+  change ou que son menu contextuel s'ouvre (vu avec Dolphin 26.12, et dans sa
+  source). Un dossier sélectionné marche donc toujours, le clic droit aussi ;
+  mais sans rien de sélectionné :
+  - dans une fenêtre qui vient de s'ouvrir, ou juste après être entré dans un
+    dossier, les touches ne font rien, sans un mot : KIO n'a aucun dossier à
+    donner et ne lance même pas batclaude ;
+  - après un clic sur un élément puis dans le vide, ou un clic droit, elles
+    ouvrent le dossier affiché ;
+  - si l'on passe ensuite à un autre dossier, un autre onglet ou l'autre volet,
+    Dolphin donne encore celui d'avant. Depuis 2.1.5, batclaude le voit et
+    demande confirmation ; il ouvrait jusque-là `claude` dans ce mauvais
+    dossier, sans rien dire.
+
+  Pour le voir, il interroge Dolphin par D-Bus (`busctl`, qui vient avec
+  systemd ; sans lui, pas de contrôle). Avec plusieurs onglets ou volets, seul
+  le titre de la fenêtre dit lequel sert : la question peut alors venir à tort
+  pour un dossier affiché sous un autre nom que le sien, comme *Dossier
+  Personnel* ; *Continuer* l'ouvre.
 - **L'entrée sur les fichiers ne reçoit pas le raccourci.** Deux actions portant
   les mêmes touches dans la même fenêtre sont ambiguës pour Qt, qui n'en
   déclenche alors aucune. Elle ne vaut d'ailleurs que pour un fichier à la
@@ -351,11 +370,12 @@ lancée depuis Dolphin : c'est KIO qui l'écrit, et il n'est pas touché.
 ## Versions
 
 Le numéro est dans `src/bin/claude-here` (`claude-here --version`) ; chaque
-version a son étiquette git (`v2.1.4`) et, depuis celle-ci, sa release GitHub.
+version a son étiquette git (`v2.1.5`) et, depuis la 2.1.4, sa release GitHub.
 
 | version | date | ce qui a changé |
 |---|---|---|
-| **2.1.4** | 2026-12-23 | `install.sh` n'écrase plus et n'efface plus un script Nautilus à vous qui porterait le nom de l'entrée : il reste en place, et l'installeur dit que la sienne n'est pas posée. `--shortcut none` n'annonce plus le raccourci retiré quand le retrait a échoué. `uninstall.sh` signale un raccourci resté dans `dolphinui.rc`. |
+| **2.1.5** | 2026-12-25 | Dans Dolphin, sans rien de sélectionné, les touches pouvaient ouvrir `claude` dans le dossier affiché avant, pas dans celui à l'écran : batclaude le voit et demande confirmation. Une variable de la session du même nom qu'un réglage ou qu'une variable du lanceur (`TERMINAL=kitty`…) n'arrive plus changée dans `claude`. Sans écran, `claude-here` le dit au lieu de ne rien faire en silence. `--shortcut` refuse les noms que Dolphin ne connaît pas (`Maj`). Un `dolphinui.rc` qui est un lien le reste. `LICENSE` ne contient plus que la licence MIT, que GitHub reconnaît ainsi ; la réserve sur le symbole Claude est dans le fichier de l'icône et plus bas. |
+| 2.1.4 | 2026-12-23 | `install.sh` n'écrase plus et n'efface plus un script Nautilus à vous qui porterait le nom de l'entrée : il reste en place, et l'installeur dit que la sienne n'est pas posée. `--shortcut none` n'annonce plus le raccourci retiré quand le retrait a échoué. `uninstall.sh` signale un raccourci resté dans `dolphinui.rc`. |
 | 2.1.3 | 2026-12-20 | `install.sh` n'annonce que les touches vraiment posées : sans `python3`, ou avec un Dolphin d'avant 26.04, il annonçait Ctrl+Meta+C quand même. `sudo ./uninstall.sh` est refusé, comme `sudo ./install.sh` : il pouvait laisser à root un `dolphinui.rc` que Dolphin ne peut plus écrire. `file://serveur/partage` est refusé (il pouvait ouvrir un dossier `serveur/partage` du dossier courant), `file://localhost/…` accepté. |
 | 2.1.2 | 2026-11-29 | Retirer ou changer le raccourci ne recolle plus l'en-tête de `dolphinui.rc` sur une seule ligne : le fichier revient octet pour octet. |
 

@@ -2,15 +2,17 @@
 # claude-here - open a terminal on a directory and start Claude Code in it.
 #
 #   claude-here [DIR | FILE | file:// URL] [claude args...]
+#   claude-here --menu DIR                   internal: what the KDE entry on folders calls
 #   claude-here --run DIR [claude args...]   internal: what runs inside the terminal
 #   claude-here --shortcut [KEYS | none]     read, set or drop the Dolphin shortcut
 #   claude-here --doctor                     what is installed, and what would run
 #   claude-here --version
 #
 # The KDE service menus in ~/.local/share/kio/servicemenus/batclaude-*.desktop
-# call the first form with %f; the Nautilus script in ~/.local/share/nautilus/
-# scripts calls it with the selection, or with the folder on screen. Settings
-# live in the config file below, which is sourced as bash, so it can set arrays.
+# call it with %f, the one on folders behind --menu, for left_behind; the
+# Nautilus script in ~/.local/share/nautilus/scripts calls the first form with
+# the selection, or with the folder on screen. Settings live in the config file
+# below, which is sourced as bash, so it can set arrays.
 #
 # Nothing here depends on the shell the terminal would have started: the binary
 # is resolved by absolute path, because a menu entry is launched by the file
@@ -18,7 +20,22 @@
 
 set -u
 
-VERSION="2.1.4"
+# Names this script sets and that the session may export too, such as
+# TERMINAL=kitty from a ~/.profile. bash keeps them exported: the terminal, then
+# claude, would get this script's values. give_back restores the session's.
+KEPT=()
+keep() {
+    while [ $# -gt 0 ]; do
+        [ -z "${!1+set}" ] || KEPT+=("$1=${!1}")
+        shift
+    done
+}
+keep VERSION SELF DATA_HOME CONFIG_HOME CONFIG DOLPHIN_RC MENU_ACTION \
+     MENU_ACTION_KEY MENU_FILE ICON_FILE SERVICEMENU_RC \
+     TERMINAL TERMINAL_ARGS CLAUDE_BIN CLAUDE_ARGS HOLD \
+     arg args bin cmd dir from_menu rc shown status target term title
+
+VERSION="2.1.5"
 SELF=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -63,6 +80,16 @@ HOLD=${HOLD:-error}
 
 msg() { printf 'claude-here: %s\n' "$*" >&2; }
 
+# Just before the terminal or claude starts: the caller's variables go too, all
+# but its arguments.
+give_back() {
+    local pair
+    for pair in "${KEPT[@]}"; do
+        unset "${pair%%=*}"
+        export "${pair?}"
+    done
+}
+
 # The menu launches us from the file manager's environment, which may be
 # shorter than an interactive shell's; put the usual user directories back.
 case ":$PATH:" in
@@ -88,6 +115,15 @@ fail_gui() {
         notify-send -a "claude-here" "claude-here" "$*" >/dev/null 2>&1 &
     fi
     exit 1
+}
+
+# A question, true to go on. With nothing to ask it with, claude-here goes on.
+ask_gui() {
+    if command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "claude-here" --warningcontinuecancel "$1" >/dev/null 2>&1
+    elif command -v zenity >/dev/null 2>&1; then
+        zenity --question --no-markup --title="claude-here" --text="$1" >/dev/null 2>&1
+    fi
 }
 
 # Percent-decoding by printf %b: backslashes are doubled first, so the only
@@ -123,6 +159,67 @@ resolve_dir() {
     # A directory that cannot be entered (/root, another user's home) is still
     # printed, for the message.
     (CDPATH='' cd -- "$target" 2>/dev/null && pwd) || { printf '%s\n' "$target"; return 2; }
+}
+
+# A call to Dolphin over D-Bus: its answer, such as "b true", or nothing.
+ask_dolphin() { busctl --user --timeout=500ms call "$@" 2>/dev/null; }
+
+# The Dolphin window in use, as ask_dolphin wants it: SERVICE PATH.
+dolphin_window() {
+    local service node
+    for service in $(ask_dolphin org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ListNames |
+                     grep -o 'org\.kde\.dolphin-[0-9]*'); do
+        for node in $(ask_dolphin "$service" /dolphin org.freedesktop.DBus.Introspectable Introspect |
+                      grep -o 'Dolphin_[0-9]*'); do
+            [ "$(ask_dolphin "$service" "/dolphin/$node" org.kde.dolphin.MainWindow isActiveWindow)" = 'b true' ] || continue
+            printf '%s /dolphin/%s\n' "$service" "$node"
+            return
+        done
+    done
+}
+
+# Dolphin tells its menu entries which folder is on screen only when the
+# selection changes or its context menu opens (seen with 26.12, and in its
+# source). Go to another folder with nothing selected, and the shortcut still
+# carries the one before: claude would start in the wrong project, without a
+# word. True, with the title of the window printed, when nothing is selected
+# there and DIR is not the folder it shows; false when there is no such window,
+# or no answer.
+left_behind() {
+    local dir="$1" url open title
+    local -a window
+    # Without keys, the entry is only ever clicked, and then DIR is right.
+    grep -qsF "$MENU_ACTION" "$DOLPHIN_RC" || return 1
+    # Dolphin shows the first ones under another address (sftp://...), and
+    # reads a path without its last space.
+    case "$dir" in */kio-fuse-*|*[[:space:]]) return 1 ;; esac
+    read -ra window < <(dolphin_window)
+    [ "${#window[@]}" -eq 2 ] || return 1
+    # Greyed out when, and only when, nothing is selected.
+    [ "$(ask_dolphin "${window[@]}" org.kde.KMainWindow actionIsEnabled s invert_selection)" = 'b false' ] || return 1
+
+    title=$(ask_dolphin "${window[@]}" org.freedesktop.DBus.Properties Get ss org.qtproject.Qt.QWidget windowTitle)
+    title=${title#'v s "'}; title=${title%'"'}
+    # busctl escapes quotes too, which printf %b leaves alone.
+    title=${title//\\\"/\"}; title=${title//\\\'/\'}
+    printf -v title '%b' "$title"
+    [ -n "$title" ] || return 1
+
+    # The address has the last slash it was opened with, if any; and desktop:/
+    # is the desktop folder.
+    for url in "$dir" "$dir/" desktop:/; do
+        open=$(ask_dolphin "${window[@]}" org.kde.dolphin.MainWindow isUrlOpen s "$url")
+        [ "$open" = 'b false' ] || break
+    done
+    if [ "$open" != 'b false' ]; then
+        # Open in some tab or pane. Which one is in use, only the title tells:
+        # by the name of the folder, by its path, or by the name it has in the
+        # side panel, such as Home. In doubt, claude-here asks.
+        case "$title" in "${dir##*/}"|"$dir") return 1 ;; esac
+        [ "$(ask_dolphin "${window[@]}" org.kde.KMainWindow actionIsEnabled s activate_next_tab)" = 'b true' ] ||
+        [ "$(ask_dolphin "${window[@]}" org.kde.KMainWindow actionIsEnabled s popout_split_view)" = 'b true' ] || return 1
+    fi
+    printf '%s\n' "$title"
 }
 
 find_claude() {
@@ -244,9 +341,9 @@ terminal_cmd() {
 # Read, write or drop the shortcut Dolphin gives the menu entry. This only edits
 # dolphinui.rc, and the entry's label - nothing of it runs when the entry is
 # clicked or the keys are pressed; Dolphin does that on its own, against the
-# current selection or, when nothing is selected, against the folder on screen.
-# KIO checks the entry's MimeType against the selection at that moment: with a
-# file selected, the keys do nothing.
+# current selection or, when nothing is selected, against the folder on screen,
+# or the one before (see left_behind). KIO checks the entry's MimeType against
+# the selection at that moment: with a file selected, the keys do nothing.
 #
 # The label carries the keys because the context menu does not: Dolphin builds
 # the menu from its own copy of the action, which has no shortcut. Qt shows
@@ -327,7 +424,9 @@ def action_properties(doc):
 
 def replace(target, write):
     """Write through a temporary file, keeping the mode of the one replaced -
-    KIO ignores a service menu that is not executable."""
+    KIO ignores a service menu that is not executable - and, when it is a link
+    to a file kept elsewhere (dotfiles), the link."""
+    target = os.path.realpath(target)
     tmp = target + ".batclaude-new"
     with open(tmp, "w", encoding="utf-8") as out:
         write(out)
@@ -376,7 +475,7 @@ def prolog():
 
 
 def save(doc, backup):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.realpath(path)), exist_ok=True)
     kept = path + ".before-batclaude"
     if backup and os.path.exists(path) and not os.path.exists(kept):
         shutil.copyfile(path, kept)
@@ -399,6 +498,13 @@ if mode == "get":
     sys.exit(0)
 
 if mode == "set":
+    # Qt reads these names in English, whatever the language. One it does not
+    # know - Maj, as a French Dolphin shows Shift - and Dolphin drops the whole
+    # combination, while the menu would still show it.
+    for word in re.findall(r"([^\s+,;]{2,})\+", keys):
+        if word.lower() not in ("ctrl", "shift", "alt", "meta", "num"):
+            sys.exit("claude-here: no shortcut set: '%s' is not a modifier Dolphin knows - "
+                     "use Ctrl, Shift, Alt or Meta" % word)
     if os.path.exists(path):
         doc = minidom.parse(path)
         found = named(doc)
@@ -454,8 +560,9 @@ if mode == "remove":
         holder.removeChild(entry)
         entry.unlink()
     # Drop the file only when it holds nothing but the entries just removed -
-    # once Dolphin has rewritten it, it also carries the menus and the toolbar.
-    if not has_more_than_actions(doc) and not entries(doc):
+    # once Dolphin has rewritten it, it also carries the menus and the toolbar -
+    # and is not a link to one the user keeps elsewhere.
+    if not has_more_than_actions(doc) and not entries(doc) and not os.path.islink(path):
         os.remove(path)
         print("removed " + path)
     else:
@@ -590,7 +697,8 @@ run_here() {
     title=${dir##*/}
     title=${title:-$dir}
     printf '\033]0;claude - %s\007' "${title//[[:cntrl:]]/?}"
-    "$bin" "${CLAUDE_ARGS[@]}" "$@"
+    set -- "$bin" "${CLAUDE_ARGS[@]}" "$@"
+    (give_back; exec "$@")
     status=$?
     hold_window "$status" "claude exited with status $status."
     exit "$status"
@@ -608,10 +716,18 @@ launch() {
         fi
         fail_gui "no terminal found - install konsole, ptyxis or gnome-terminal, or set TERMINAL in $CONFIG"
     fi
+    # With no display to open a window on (an SSH session, a TTY), it would die
+    # unseen: what it prints is thrown away below. A TERMINAL not known here may
+    # be a script that needs none.
+    if [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && { [ -z "$TERMINAL" ] || known_terminal "$term"; }; then
+        fail_gui "no graphical session to open a terminal in - run: cd $(printf %q "$dir") && claude"
+    fi
     terminal_cmd "$term" "$dir" "$@"
 
+    set -- "${cmd[@]}"
+    give_back
     # Detached, so closing the file manager does not take the session down.
-    setsid -f "${cmd[@]}" >/dev/null 2>&1 || exec "${cmd[@]}"
+    setsid -f "$@" >/dev/null 2>&1 || exec "$@"
 }
 
 # The first line of PROGRAM --version. Dolphin and plasmashell are Qt programs:
@@ -720,8 +836,11 @@ doctor() {
 }
 
 usage() {
-    sed -n '2,8p' "$SELF" | sed 's/^# \{0,1\}//'
+    sed -n '2,9p' "$SELF" | sed 's/^# \{0,1\}//'
 }
+
+from_menu=0
+if [ "${1:-}" = --menu ]; then from_menu=1; shift; fi
 
 case "${1:-}" in
     --run|--run-encoded)
@@ -760,6 +879,9 @@ case "${1:-}" in
             fail_gui "cannot enter '$dir': permission denied"
         elif [ "$rc" -ne 0 ]; then
             fail_gui "no local directory to open for '${target:-$PWD}'"
+        fi
+        if [ "$from_menu" -eq 1 ] && shown=$(left_behind "$dir"); then
+            ask_gui "Dolphin gave '$dir', but its window shows '$shown'. For the folder on screen, right-click in it."$'\n\n'"Open Claude Code in '$dir' anyway?" || exit 0
         fi
         launch "$dir" "$@"
         ;;

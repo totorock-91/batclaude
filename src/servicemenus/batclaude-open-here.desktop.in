@@ -10,11 +10,12 @@
 # left out of the menu and the shortcut does nothing, as Dolphin's own "Open
 # Terminal Here" asks first past 5. A Ctrl+A on a folder of folders would
 # otherwise open a terminal and a claude session for each one.
+# --menu has claude-here check that Dolphin still shows the folder it gives.
 Type=Application
 Name=Claude Code
 Icon=batclaude
 TryExec=@BIN@
-Exec=@BIN_EXEC@ %f
+Exec=@BIN_EXEC@ --menu %f
 MimeType=inode/directory;
 X-KDE-MaxNumberOfUrls=5
 Actions=openClaudeHere;
@@ -25,4 +26,4 @@ X-KDE-AuthorizeAction=shell_access
 Name=Open Claude Code here
 Name[fr]=Ouvrir Claude Code ici
 Icon=batclaude
-Exec=@BIN_EXEC@ %f
+Exec=@BIN_EXEC@ --menu %f
