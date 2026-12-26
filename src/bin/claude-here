@@ -22,8 +22,9 @@ set -u
 
 # Names this script sets and that the session may export too, such as
 # TERMINAL=kitty from a ~/.profile. bash keeps them exported: the terminal, then
-# claude, would get this script's values. give_back restores the session's.
-KEPT=()
+# claude, would get this script's values. give_back restores the session's,
+# KEPT itself included.
+KEPT=(${KEPT+"KEPT=$KEPT"})
 keep() {
     while [ $# -gt 0 ]; do
         [ -z "${!1+set}" ] || KEPT+=("$1=${!1}")

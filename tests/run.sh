@@ -205,7 +205,7 @@ t_targets() {
 t_environment() {
     local pair
     local -a vars=(TERMINAL=kitty HOLD=x VERSION=v SELF=s CONFIG=c dir=1 term=2 cmd=3 title=4 rc=5 bin=6 \
-                   status=7 args=8 arg=9 target=t shown=u candidate=w order=o pair=p)
+                   status=7 args=8 arg=9 target=t shown=u candidate=w order=o pair=p KEPT=k)
     new_home; install_it
     opens "with the session's variables" "$H" "${vars[@]}" -- "$H"
     for pair in "${vars[@]}"; do check "$pair unchanged in claude" grep -qxF "$pair" "$LOG/env"; done
