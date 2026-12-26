@@ -229,6 +229,10 @@ t_config() {
     echo "CLAUDE_BIN=$H/nope" > "$CONFIG"
     here -- "$H"; check "wrong CLAUDE_BIN: window" appears closed
     says "wrong CLAUDE_BIN" "$(cat "$LOG/window")" "CLAUDE_BIN is set to $H/nope"
+    echo "CLAUDE_BIN=$H" > "$CONFIG"
+    here -- "$H"; check "CLAUDE_BIN is a folder: window" appears closed
+    says "CLAUDE_BIN is a folder" "$(cat "$LOG/window")" "is not an executable file"
+    here -- --doctor; says "CLAUDE_BIN is a folder: --doctor" "$OUT" "is not an executable file"
     : > "$CONFIG"
     here FAKE_STATUS=3 -- "$H"; check "claude fails: window" appears closed
     says "claude fails: window kept" "$(cat "$LOG/window")" "status 3. Press Enter"

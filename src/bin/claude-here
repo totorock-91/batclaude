@@ -222,12 +222,15 @@ left_behind() {
     printf '%s\n' "$title"
 }
 
+# A file to run: -x alone is true of a folder too.
+program() { [ -f "$1" ] && [ -x "$1" ]; }
+
 find_claude() {
     local candidate nvm
     if [ -n "$CLAUDE_BIN" ]; then
         # An explicit setting is never second-guessed: a wrong path is worth a
         # different message, not a silent fallback.
-        [ -x "$CLAUDE_BIN" ] || return 2
+        program "$CLAUDE_BIN" || return 2
         printf '%s\n' "$CLAUDE_BIN"
         return 0
     fi
@@ -243,7 +246,7 @@ find_claude() {
                      "$HOME/.npm-global/bin/claude" "$HOME/.volta/bin/claude" \
                      "$HOME/.bun/bin/claude" "$nvm" \
                      "/usr/local/bin/claude" "/home/linuxbrew/.linuxbrew/bin/claude"; do
-        [ -x "$candidate" ] && { printf '%s\n' "$candidate"; return 0; }
+        program "$candidate" && { printf '%s\n' "$candidate"; return 0; }
     done
     return 1
 }
@@ -673,7 +676,7 @@ run_here() {
     bin=$(find_claude); rc=$?
     if [ "$rc" -ne 0 ]; then
         if [ "$rc" -eq 2 ]; then
-            printf '[claude-here] CLAUDE_BIN is set to %s, which is not executable.\n' "$CLAUDE_BIN"
+            printf '[claude-here] CLAUDE_BIN is set to %s, which is not an executable file.\n' "$CLAUDE_BIN"
             printf '              Fix it in %s, or empty it to search again.\n' "$CONFIG"
         else
             printf '[claude-here] the claude command was not found.\n'
@@ -792,7 +795,7 @@ doctor() {
     if [ "$rc" -eq 0 ]; then
         printf '  claude       %s (%s)\n' "$bin" "$(PATH="${bin%/*}:$PATH" "$bin" --version 2>/dev/null | head -1)"
     elif [ "$rc" -eq 2 ]; then
-        printf '  claude       CLAUDE_BIN=%s is not executable\n' "$CLAUDE_BIN"
+        printf '  claude       CLAUDE_BIN=%s is not an executable file\n' "$CLAUDE_BIN"
     else
         printf '  claude       NOT FOUND\n'
     fi
