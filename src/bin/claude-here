@@ -385,6 +385,18 @@ TEMPLATE = (
     '</gui>\n'
 )
 
+MODIFIERS = {"ctrl", "shift", "alt", "meta", "num"}
+
+# The keys of a plain keyboard, as Qt names them. Media keys have names too,
+# such as "Volume Up": those are set in Dolphin's own dialog.
+KEYS = {"space", "esc", "tab", "backtab", "backspace", "return", "enter", "ins",
+        "del", "pause", "print", "sysreq", "home", "end", "left", "up", "right",
+        "down", "pgup", "pgdown", "capslock", "numlock", "scrolllock", "menu",
+        "help"} | {"f%d" % n for n in range(1, 36)}
+LONG_NAMES = {"escape": "esc", "insert": "ins", "delete": "del", "page up": "pgup",
+              "page down": "pgdown", "caps lock": "capslock", "num lock": "numlock",
+              "scroll lock": "scrolllock", "print screen": "print"}
+
 
 def in_one_line(kind, err, trace):
     """A damaged file, or one this user cannot write, is no bug of this
@@ -477,6 +489,43 @@ def label(keys):
         replace(menu, lambda out: out.write("\n".join(lines)))
 
 
+def chord(text):
+    """"Ctrl+Meta+C" as its modifiers and its key. Qt reads these names in
+    English, whatever the language; one it does not know - Maj or Suppr, as a
+    French Dolphin shows Shift and Del - and Dolphin drops the whole
+    combination, while the menu would still show it."""
+    text = text.strip()
+    # The last character is part of the key, even when it is a "+".
+    before, plus, key = text[:-1].rpartition("+")
+    key = (key + text[-1:]).strip()
+    modifiers = [word.strip() for word in before.split("+")] if plus else []
+    for word in modifiers:
+        if word.lower() not in MODIFIERS:
+            raise ValueError("'%s' is not a modifier Dolphin knows - "
+                             "use Ctrl, Shift, Alt or Meta" % word)
+    name = LONG_NAMES.get(key.lower(), key.lower())
+    if len(key) != 1 and name not in KEYS:
+        raise ValueError("'%s' is not a key Dolphin knows - use its English name, such as "
+                         "C, F5, Del or PgUp, or 'none' for no shortcut" % key)
+    return frozenset(word.lower() for word in modifiers), name
+
+
+def chords(way):
+    """"Ctrl+K, Ctrl+C": keys pressed one after the other."""
+    # A comma after a single "+" is the key itself: "Ctrl+,".
+    return [chord(part) for part in re.split(r"(?:(?<=[^+\s])|(?<=\+\+)),", way)]
+
+
+def trouble(keys):
+    """What would keep KEYS from working in Dolphin, or None."""
+    try:
+        for way in keys.split("; "):
+            chords(way)
+    except ValueError as err:
+        return str(err)
+    return None
+
+
 def prolog():
     """The text before the root element - XML declaration, DOCTYPE - as the
     file spells it, or as TEMPLATE does for a new file. minidom would write
@@ -514,20 +563,24 @@ if mode == "get":
             print(entry.getAttribute("shortcut"))
     sys.exit(0)
 
+if mode == "check":
+    if os.path.exists(path):
+        for entry in named(minidom.parse(path))[:1]:
+            print(trouble(entry.getAttribute("shortcut")) or "")
+    sys.exit(0)
+
 if mode == "set":
-    # Qt reads these names in English, whatever the language. One it does not
-    # know - Maj, as a French Dolphin shows Shift - and Dolphin drops the whole
-    # combination, while the menu would still show it.
-    for word in re.findall(r"([^\s+,;]{2,})\+", keys):
-        if word.lower() not in ("ctrl", "shift", "alt", "meta", "num"):
-            sys.exit("claude-here: no shortcut set: '%s' is not a modifier Dolphin knows - "
-                     "use Ctrl, Shift, Alt or Meta" % word)
+    wrong = trouble(keys)
     if os.path.exists(path):
         doc = minidom.parse(path)
         found = named(doc)
         # Already there: a reinstall must not rewrite Dolphin's file, nor take
         # a "before" copy that already holds this very shortcut.
+        # Keys that cannot work, from before 2.1.6, are kept too, but not in
+        # silence.
         if any(entry.getAttribute("shortcut") == keys for entry in found):
+            if wrong:
+                sys.stderr.write("claude-here: the shortcut set does not work: %s\n" % wrong)
             label(keys)
             print(keys)
             sys.exit(0)
@@ -541,6 +594,8 @@ if mode == "set":
         doc = minidom.parseString(TEMPLATE)
         found = []
         keep_a_copy = False
+    if wrong:
+        sys.exit("claude-here: no shortcut set: " + wrong)
     if not found:
         holder = action_properties(doc)
         entry = doc.createElement("Action")
@@ -627,7 +682,7 @@ restart_hint() {
 }
 
 shortcut_report() {
-    local version="$1" keys rc shown
+    local version="$1" keys rc shown wrong
     if ! command -v dolphin >/dev/null 2>&1; then
         printf 'none (no Dolphin)'
         return
@@ -650,6 +705,8 @@ shortcut_report() {
         printf "none set - claude-here --shortcut 'Ctrl+Meta+C'"
     else
         printf '%s  (Dolphin, %s)' "$keys" "$MENU_ACTION"
+        wrong=$(shortcut check 2>/dev/null)
+        [ -z "$wrong" ] || printf '\n               DEAD: %s' "$wrong"
     fi
     # Unticked, the entry gets no action at all; and the next time the
     # shortcuts dialog is opened, Dolphin drops its shortcut for good.

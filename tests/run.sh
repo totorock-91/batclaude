@@ -300,6 +300,7 @@ X
 }
 
 t_shortcut() {
+    local keys
     new_home; dolphin_rc; install_it
     check "copy of Dolphin's file" cmp -s "$RC.before-batclaude" "$T/rc"
     here -- --shortcut; is "read" "$OUT" "Ctrl+Meta+C"
@@ -309,14 +310,27 @@ t_shortcut() {
     here -- --shortcut none; is "none" $? 0
     check "none: Dolphin's file back, byte for byte" cmp -s "$RC" "$T/rc"
     says_not "none: label" "$(cat "$MENU")" '\t'"Ctrl"
-    here -- --shortcut Maj+C; is "Maj+C refused" $? 1
-    here -- --shortcut -h;    is "-h refused" $? 2
+    for keys in Maj+C off Ctrl Ctrl+ Ctrl+Suppr CtrlMetaC Ctrl+Meta+Foo C+Ctrl 'Ctrl+K, Suppr' 'Ctrl+K; Suppr' ' ' F36; do
+        here -- --shortcut "$keys"; is "'$keys' refused" $? 1
+    done
+    says "refused: says why" "$OUT" "'F36' is not a key Dolphin knows"
+    here -- --shortcut -h; is "-h refused" $? 2
     check "refused: nothing written" cmp -s "$RC" "$T/rc"
     echo '<gui' > "$RC"
     here -- --shortcut 'Ctrl+Alt+Y'; is "damaged file: refused" $? 1
     is "damaged file: said in one line" "$(printf '%s\n' "$OUT" | grep -c .)" 1
     says "damaged file" "$OUT" "$RC could not be read"
     is "damaged file: left alone" "$(cat "$RC")" '<gui'
+    cp "$T/rc" "$RC"
+    for keys in 'ctrl+meta+c' 'Ctrl + Meta + C' Meta+F5 Ctrl+Meta+Del 'Meta+Page Up' Ctrl+Meta++ 'Ctrl+Meta+,' \
+                'Ctrl+Meta+,, Ctrl+Meta+C' 'Ctrl+K, Ctrl+Meta+C' 'Ctrl+Meta++, Ctrl+K' 'Ctrl+Meta+C; Meta+F5' - Num+5; do
+        here -- --shortcut "$keys"; is "'$keys' set" "$OUT" "$keys"
+    done
+    # Keys kept from an older version, that never worked.
+    cp "$T/rc" "$RC"; here -- --shortcut Meta+F5; sed -i 's/"Meta+F5"/"off"/' "$RC"
+    here -- --shortcut off; is "already there: kept" $? 0
+    says "already there: warned" "$OUT" "does not work: 'off' is not a key"
+    here -- --doctor; says "already there: --doctor" "$OUT" "DEAD: 'off' is not a key"
     cp "$T/rc" "$RC"
     mv "$RC" "$T/elsewhere"; ln -s "$T/elsewhere" "$RC"
     here -- --shortcut 'Ctrl+Alt+Y'; check "a link stays one" test -L "$RC"
