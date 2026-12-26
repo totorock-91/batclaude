@@ -22,8 +22,9 @@ set -u
 
 # Names this script sets and that the session may export too, such as
 # TERMINAL=kitty from a ~/.profile. bash keeps them exported: the terminal, then
-# claude, would get this script's values. give_back restores the session's.
-KEPT=()
+# claude, would get this script's values. give_back restores the session's,
+# KEPT itself included.
+KEPT=(${KEPT+"KEPT=$KEPT"})
 keep() {
     while [ $# -gt 0 ]; do
         [ -z "${!1+set}" ] || KEPT+=("$1=${!1}")
@@ -35,7 +36,7 @@ keep VERSION SELF DATA_HOME CONFIG_HOME CONFIG DOLPHIN_RC MENU_ACTION \
      TERMINAL TERMINAL_ARGS CLAUDE_BIN CLAUDE_ARGS HOLD \
      arg args bin cmd dir from_menu rc shown status target term title
 
-VERSION="2.1.5"
+VERSION="2.1.6"
 SELF=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -222,12 +223,15 @@ left_behind() {
     printf '%s\n' "$title"
 }
 
+# A file to run: -x alone is true of a folder too.
+program() { [ -f "$1" ] && [ -x "$1" ]; }
+
 find_claude() {
     local candidate nvm
     if [ -n "$CLAUDE_BIN" ]; then
         # An explicit setting is never second-guessed: a wrong path is worth a
         # different message, not a silent fallback.
-        [ -x "$CLAUDE_BIN" ] || return 2
+        program "$CLAUDE_BIN" || return 2
         printf '%s\n' "$CLAUDE_BIN"
         return 0
     fi
@@ -243,7 +247,7 @@ find_claude() {
                      "$HOME/.npm-global/bin/claude" "$HOME/.volta/bin/claude" \
                      "$HOME/.bun/bin/claude" "$nvm" \
                      "/usr/local/bin/claude" "/home/linuxbrew/.linuxbrew/bin/claude"; do
-        [ -x "$candidate" ] && { printf '%s\n' "$candidate"; return 0; }
+        program "$candidate" && { printf '%s\n' "$candidate"; return 0; }
     done
     return 1
 }
@@ -306,7 +310,7 @@ pick_terminal() {
 # with ARGS. Each terminal has its own way of saying both; the directory is only
 # for the window title and the first prompt, the cd itself is done by --run
 # either way. Only konsole is seen on a real desktop; the others ran on a
-# virtual screen (Xvfb), foot only by its --help.
+# virtual screen (Xvfb, and KWin for foot).
 #
 # Konsole expands $NAME in the arguments of -e and in --workdir, and has no
 # escape for it: "\$" keeps its backslash. Konsole 26.08 opened a folder named
@@ -364,6 +368,7 @@ import re
 import shutil
 import sys
 import xml.dom.minidom as minidom
+from xml.parsers.expat import ExpatError
 
 mode, path, name, keys, menu, action_key = sys.argv[1:7]
 prefix = "servicemenu_batclaude-"
@@ -379,6 +384,111 @@ TEMPLATE = (
     ' <ActionProperties scheme="Default"/>\n'
     '</gui>\n'
 )
+
+MODIFIERS = {"ctrl", "shift", "alt", "meta", "num"}
+
+# The keys of a plain keyboard, as Qt names them. Media keys have names too,
+# such as "Volume Up": those are set in Dolphin's own dialog.
+KEYS = {"space", "esc", "tab", "backtab", "backspace", "return", "enter", "ins",
+        "del", "pause", "print", "sysreq", "home", "end", "left", "up", "right",
+        "down", "pgup", "pgdown", "capslock", "numlock", "scrolllock", "menu",
+        "help"} | {"f%d" % n for n in range(1, 36)}
+LONG_NAMES = {"escape": "esc", "insert": "ins", "delete": "del", "page up": "pgup",
+              "page down": "pgdown", "caps lock": "capslock", "num lock": "numlock",
+              "scroll lock": "scrolllock", "print screen": "print"}
+
+# The keys Dolphin gives its own actions, read in a running 26.12.0. The user's
+# changes to them are in dolphinui.rc: see trouble.
+DOLPHIN_KEYS = """
+act_as_admin Ctrl+Alt+Shift+A
+activate_last_tab Alt+0
+activate_next_tab Ctrl+PgDown; Ctrl+]; Ctrl+Tab
+activate_prev_tab Ctrl+PgUp; Ctrl+[; Ctrl+Shift+Tab
+activate_tab_0 Alt+1
+activate_tab_1 Alt+2
+activate_tab_2 Alt+3
+activate_tab_3 Alt+4
+activate_tab_4 Alt+5
+activate_tab_5 Alt+6
+activate_tab_6 Alt+7
+activate_tab_7 Alt+8
+activate_tab_8 Alt+9
+add_bookmark Ctrl+B
+columns Ctrl+4
+compact Ctrl+2
+copy_location Ctrl+Alt+C
+copy_to_inactive_split_view Shift+F5
+create_dir Ctrl+Shift+N
+delete_shortcut Del
+deletefile Shift+Del
+details Ctrl+3
+duplicate Ctrl+D
+edit_copy Ctrl+C; Ctrl+Ins
+edit_cut Ctrl+X
+edit_find Ctrl+F
+edit_paste Ctrl+V; Shift+Ins
+edit_redo Ctrl+Shift+Z
+edit_select_all Ctrl+A
+edit_undo Ctrl+Z
+editable_location F6
+file_close Ctrl+W; Ctrl+Esc
+file_new Ctrl+N
+file_quit Ctrl+Q
+focus_inactive_split_view Ctrl+F3
+focus_places_panel Ctrl+P
+focus_terminal_panel Ctrl+Shift+F4
+go_back Backspace; Alt+Left
+go_forward Alt+Right
+go_home Alt+Home
+go_up Alt+Up
+hamburger_menu F10
+help_contents F1
+help_whats_this Shift+F1
+icons Ctrl+1
+invert_selection Ctrl+Shift+A
+move_to_inactive_split_view Shift+F6
+move_to_tabs_split_view Ctrl+Shift+F3
+movetotrash Del
+new_tab Ctrl+T
+open_kcommand_bar Ctrl+Alt+I
+open_preferred_search_tool Ctrl+Shift+F
+open_terminal Shift+F4
+open_terminal_here Alt+Shift+F4
+options_configure Ctrl+Shift+,
+options_configure_keybinding Ctrl+Alt+,
+options_show_menubar Ctrl+M
+popout_split_view Shift+F3
+properties Alt+Return; Alt+Enter
+renamefile F2
+replace_location Ctrl+L; Alt+D
+show_filter_bar Ctrl+I; /
+show_folders_panel F7
+show_hidden_files Ctrl+H; Alt+.
+show_information_panel F11
+show_places_panel F9
+show_preview F12
+show_terminal_panel F4
+split_stash Ctrl+S
+split_view_menu F3
+toggle_selection_mode Space
+undo_close_tab Ctrl+Shift+T
+view_redisplay F5
+view_zoom_in Ctrl++; Ctrl+=
+view_zoom_out Ctrl+-
+view_zoom_reset Ctrl+0
+"""
+
+
+def in_one_line(kind, err, trace):
+    """A damaged file, or one this user cannot write, is no bug of this
+    script: a traceback would only hide what is wrong."""
+    if issubclass(kind, (OSError, UnicodeError, ExpatError)):
+        sys.stderr.write("claude-here: %s could not be read or written: %s\n" % (path, err))
+    else:
+        sys.__excepthook__(kind, err, trace)
+
+
+sys.excepthook = in_one_line
 
 
 def kids(node, tag):
@@ -460,6 +570,58 @@ def label(keys):
         replace(menu, lambda out: out.write("\n".join(lines)))
 
 
+def chord(text):
+    """"Ctrl+Meta+C" as its modifiers and its key. Qt reads these names in
+    English, whatever the language; one it does not know - Maj or Suppr, as a
+    French Dolphin shows Shift and Del - and Dolphin drops the whole
+    combination, while the menu would still show it."""
+    text = text.strip()
+    # The last character is part of the key, even when it is a "+".
+    before, plus, key = text[:-1].rpartition("+")
+    key = (key + text[-1:]).strip()
+    modifiers = [word.strip() for word in before.split("+")] if plus else []
+    for word in modifiers:
+        if word.lower() not in MODIFIERS:
+            raise ValueError("'%s' is not a modifier Dolphin knows - "
+                             "use Ctrl, Shift, Alt or Meta" % word)
+    name = LONG_NAMES.get(key.lower(), key.lower())
+    if len(key) != 1 and name not in KEYS:
+        raise ValueError("'%s' is not a key Dolphin knows - use its English name, such as "
+                         "C, F5, Del or PgUp, or 'none' for no shortcut" % key)
+    return frozenset(word.lower() for word in modifiers), name
+
+
+def chords(way):
+    """"Ctrl+K, Ctrl+C": keys pressed one after the other."""
+    # A comma after a single "+" is the key itself: "Ctrl+,".
+    return [chord(part) for part in re.split(r"(?:(?<=[^+\s])|(?<=\+\+)),", way)]
+
+
+def trouble(keys, doc=None):
+    """What would keep KEYS from working in Dolphin, or None. DOC is the
+    dolphinui.rc, if there is one."""
+    taken = dict(line.split(" ", 1) for line in DOLPHIN_KEYS.strip().split("\n"))
+    for _, entry in entries(doc) if doc else []:
+        if entry.hasAttribute("shortcut") and not ours(entry):
+            taken[entry.getAttribute("name")] = entry.getAttribute("shortcut")
+    owner = {}
+    for action, theirs in taken.items():
+        for way in theirs.split("; "):
+            try:
+                owner[tuple(chords(way))] = action
+            except ValueError:
+                pass    # none, or a media key
+    try:
+        for way in keys.split("; "):
+            action = owner.get(tuple(chords(way)))
+            if action:
+                return ("%s is already taken in Dolphin (%s), and with two actions "
+                        "on the same keys neither works" % (way.strip(), action))
+    except ValueError as err:
+        return str(err)
+    return None
+
+
 def prolog():
     """The text before the root element - XML declaration, DOCTYPE - as the
     file spells it, or as TEMPLATE does for a new file. minidom would write
@@ -497,20 +659,25 @@ if mode == "get":
             print(entry.getAttribute("shortcut"))
     sys.exit(0)
 
-if mode == "set":
-    # Qt reads these names in English, whatever the language. One it does not
-    # know - Maj, as a French Dolphin shows Shift - and Dolphin drops the whole
-    # combination, while the menu would still show it.
-    for word in re.findall(r"([^\s+,;]{2,})\+", keys):
-        if word.lower() not in ("ctrl", "shift", "alt", "meta", "num"):
-            sys.exit("claude-here: no shortcut set: '%s' is not a modifier Dolphin knows - "
-                     "use Ctrl, Shift, Alt or Meta" % word)
+if mode == "check":
     if os.path.exists(path):
         doc = minidom.parse(path)
+        for entry in named(doc)[:1]:
+            print(trouble(entry.getAttribute("shortcut"), doc) or "")
+    sys.exit(0)
+
+if mode == "set":
+    if os.path.exists(path):
+        doc = minidom.parse(path)
+        wrong = trouble(keys, doc)
         found = named(doc)
         # Already there: a reinstall must not rewrite Dolphin's file, nor take
         # a "before" copy that already holds this very shortcut.
+        # Keys that cannot work, from before 2.1.6, are kept too, but not in
+        # silence.
         if any(entry.getAttribute("shortcut") == keys for entry in found):
+            if wrong:
+                sys.stderr.write("claude-here: the shortcut set does not work: %s\n" % wrong)
             label(keys)
             print(keys)
             sys.exit(0)
@@ -522,8 +689,11 @@ if mode == "set":
                        and (has_more_than_actions(doc) or bool(entries(doc))))
     else:
         doc = minidom.parseString(TEMPLATE)
+        wrong = trouble(keys)
         found = []
         keep_a_copy = False
+    if wrong:
+        sys.exit("claude-here: no shortcut set: " + wrong)
     if not found:
         holder = action_properties(doc)
         entry = doc.createElement("Action")
@@ -610,7 +780,7 @@ restart_hint() {
 }
 
 shortcut_report() {
-    local version="$1" keys rc shown
+    local version="$1" keys rc shown wrong
     if ! command -v dolphin >/dev/null 2>&1; then
         printf 'none (no Dolphin)'
         return
@@ -633,6 +803,8 @@ shortcut_report() {
         printf "none set - claude-here --shortcut 'Ctrl+Meta+C'"
     else
         printf '%s  (Dolphin, %s)' "$keys" "$MENU_ACTION"
+        wrong=$(shortcut check 2>/dev/null)
+        [ -z "$wrong" ] || printf '\n               DEAD: %s' "$wrong"
     fi
     # Unticked, the entry gets no action at all; and the next time the
     # shortcuts dialog is opened, Dolphin drops its shortcut for good.
@@ -673,7 +845,7 @@ run_here() {
     bin=$(find_claude); rc=$?
     if [ "$rc" -ne 0 ]; then
         if [ "$rc" -eq 2 ]; then
-            printf '[claude-here] CLAUDE_BIN is set to %s, which is not executable.\n' "$CLAUDE_BIN"
+            printf '[claude-here] CLAUDE_BIN is set to %s, which is not an executable file.\n' "$CLAUDE_BIN"
             printf '              Fix it in %s, or empty it to search again.\n' "$CONFIG"
         else
             printf '[claude-here] the claude command was not found.\n'
@@ -792,7 +964,7 @@ doctor() {
     if [ "$rc" -eq 0 ]; then
         printf '  claude       %s (%s)\n' "$bin" "$(PATH="${bin%/*}:$PATH" "$bin" --version 2>/dev/null | head -1)"
     elif [ "$rc" -eq 2 ]; then
-        printf '  claude       CLAUDE_BIN=%s is not executable\n' "$CLAUDE_BIN"
+        printf '  claude       CLAUDE_BIN=%s is not an executable file\n' "$CLAUDE_BIN"
     else
         printf '  claude       NOT FOUND\n'
     fi

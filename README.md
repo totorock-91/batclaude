@@ -54,7 +54,8 @@ Les options :
 ```sh
 ./install.sh                          # entrée sur les dossiers + raccourci Ctrl+Meta+C
 ./install.sh --with-files             # KDE : + entrée sur les fichiers (ouvre leur dossier)
-./install.sh --shortcut 'Ctrl+Alt+C'  # un autre raccourci
+./install.sh --without-files          # enlever cette entrée-là
+./install.sh --shortcut 'Ctrl+Alt+Y'  # un autre raccourci
 ./install.sh --shortcut none          # retirer le raccourci
 ./install.sh --no-shortcut            # ne pas toucher aux raccourcis de Dolphin
 ```
@@ -62,6 +63,11 @@ Les options :
 Depuis un zip, si l'outil de décompression a perdu les droits d'exécution
 (« Permission non accordée »), `bash install.sh` fait la même chose. Garder le
 dossier `batclaude` : c'est lui qui porte `uninstall.sh`.
+
+**Mettre à jour :** `git pull` puis `./install.sh` (ou l'archive de la nouvelle
+release, et son `./install.sh`), Dolphin fermé. Les réglages, le raccourci et
+l'entrée sur les fichiers restent comme ils sont, tant qu'aucune option ne dit
+autre chose.
 
 **Venant de totoclaude** (le nom du projet jusqu'à 1.1.2) : lancer d'abord
 le `./uninstall.sh` de totoclaude, Dolphin fermé, puis `./install.sh` ici. Les
@@ -148,7 +154,7 @@ fait rien. C'est voulu — voir « Ce qu'il faut savoir » plus bas.
 
 ```sh
 claude-here --shortcut                 # dire lequel est posé
-claude-here --shortcut 'Ctrl+Alt+C'    # en poser un autre
+claude-here --shortcut 'Ctrl+Alt+Y'    # en poser un autre
 claude-here --shortcut none            # l'enlever
 ```
 
@@ -158,8 +164,15 @@ Claude Code ici*. Dans les deux cas le changement ne prend effet qu'au prochain
 démarrage de Dolphin, ce que la commande rappelle si Dolphin tourne.
 
 Les touches s'écrivent avec leurs noms anglais, `Ctrl`, `Shift`, `Alt` et
-`Meta`, même si Dolphin affiche *Maj*. Un autre nom est refusé : Dolphin
-laisserait tomber toute la combinaison, que le menu afficherait quand même.
+`Meta`, même si Dolphin affiche *Maj* ; de même pour les touches : `Del`,
+`PgUp`, `Return`, `F5`… Un autre nom est refusé : Dolphin laisserait tomber
+toute la combinaison, que le menu afficherait quand même. Les touches
+multimédias se règlent dans la fenêtre de Dolphin.
+
+Des touches que Dolphin utilise déjà sont refusées aussi : avec `Ctrl+Alt+C`,
+par exemple, ni l'entrée ni son « Copier l'emplacement » ne marcheraient plus.
+Pour les prendre quand même, les libérer d'abord dans la fenêtre des raccourcis
+de Dolphin.
 
 Sur un Dolphin plus ancien que 26.04, `claude-here --shortcut TOUCHES` refuse :
 Dolphin n'en ferait rien, et le menu afficherait quand même les touches.
@@ -221,6 +234,20 @@ argument y est écrit tel que le terminal le recevra : une espace précédée
 d'un `\` trahit une chaîne là où il fallait un tableau
 (`TERMINAL_ARGS="--profile Claude"` au lieu de `(--profile Claude)`). Une
 valeur de `HOLD` inconnue y est signalée. Il ne fait que lire.
+
+### Les tests
+
+```sh
+./tests/run.sh             # tout, en quelques secondes
+./tests/run.sh shortcut    # un seul groupe
+```
+
+Ils jouent `install.sh`, `uninstall.sh` et le lanceur dans des dossiers
+personnels jetables, avec de faux Dolphin, terminaux et `claude` qui notent ce
+qu'ils reçoivent : ni le vrai dossier personnel ni le bureau ne sont touchés.
+GitHub les lance à chaque changement, sur Ubuntu 24.04 et 26.04, avec
+`shellcheck`. Ce que font un vrai Dolphin ou un vrai terminal, eux ne le disent
+pas.
 
 ## Désinstaller
 
@@ -364,17 +391,18 @@ lancée depuis Dolphin : c'est KIO qui l'écrit, et il n'est pas touché.
   gnome-terminal 3.58, kgx 50, xfce4-terminal 1.2, alacritty 0.16, kitty 0.48,
   xterm, `x-terminal-emulator` et Ghostty 1.3 (par `-e`, comme xterm) ont
   ouvert leur fenêtre et lancé `claude` dans le bon dossier, avec ses
-  arguments. foot, qui ne tourne que sous Wayland, n'a été vu que par son
-  `--help`. Konsole a été vue à l'écran sur Bazzite.
+  arguments. foot 1.28, qui ne tourne que sous Wayland, a fait de même sur
+  Bazzite, sous un KWin sans écran. Konsole a été vue à l'écran sur Bazzite.
 
 ## Versions
 
 Le numéro est dans `src/bin/claude-here` (`claude-here --version`) ; chaque
-version a son étiquette git (`v2.1.5`) et, depuis la 2.1.4, sa release GitHub.
+version a son étiquette git (`v2.1.6`) et, depuis la 2.1.4, sa release GitHub.
 
 | version | date | ce qui a changé |
 |---|---|---|
-| **2.1.5** | 2026-12-25 | Dans Dolphin, sans rien de sélectionné, les touches pouvaient ouvrir `claude` dans le dossier affiché avant, pas dans celui à l'écran : batclaude le voit et demande confirmation. Une variable de la session du même nom qu'un réglage ou qu'une variable du lanceur (`TERMINAL=kitty`…) n'arrive plus changée dans `claude`. Sans écran, `claude-here` le dit au lieu de ne rien faire en silence. `--shortcut` refuse les noms que Dolphin ne connaît pas (`Maj`). Un `dolphinui.rc` qui est un lien le reste. `LICENSE` ne contient plus que la licence MIT, que GitHub reconnaît ainsi ; la réserve sur le symbole Claude est dans le fichier de l'icône et plus bas. |
+| **2.1.6** | 2026-12-26 | Relancer `./install.sh` pour mettre à jour garde le raccourci choisi (ou retiré) et l'entrée sur les fichiers, que `--without-files` enlève. `--shortcut` refuse les touches que Dolphin ne connaît pas (`Ctrl+Suppr`, `off`) et celles qu'il utilise déjà, comme `Ctrl+Alt+C`, que ce README donnait en exemple : ni l'entrée ni « Copier l'emplacement » ne marchaient plus. `--doctor` signale un tel raccourci déjà posé, et un `CLAUDE_BIN` qui est un dossier. Un `dolphinui.rc` abîmé donne une phrase, plus une trace Python. Des tests, joués aussi par GitHub. |
+| 2.1.5 | 2026-12-25 | Dans Dolphin, sans rien de sélectionné, les touches pouvaient ouvrir `claude` dans le dossier affiché avant, pas dans celui à l'écran : batclaude le voit et demande confirmation. Une variable de la session du même nom qu'un réglage ou qu'une variable du lanceur (`TERMINAL=kitty`…) n'arrive plus changée dans `claude`. Sans écran, `claude-here` le dit au lieu de ne rien faire en silence. `--shortcut` refuse les noms que Dolphin ne connaît pas (`Maj`). Un `dolphinui.rc` qui est un lien le reste. `LICENSE` ne contient plus que la licence MIT, que GitHub reconnaît ainsi ; la réserve sur le symbole Claude est dans le fichier de l'icône et plus bas. |
 | 2.1.4 | 2026-12-23 | `install.sh` n'écrase plus et n'efface plus un script Nautilus à vous qui porterait le nom de l'entrée : il reste en place, et l'installeur dit que la sienne n'est pas posée. `--shortcut none` n'annonce plus le raccourci retiré quand le retrait a échoué. `uninstall.sh` signale un raccourci resté dans `dolphinui.rc`. |
 | 2.1.3 | 2026-12-20 | `install.sh` n'annonce que les touches vraiment posées : sans `python3`, ou avec un Dolphin d'avant 26.04, il annonçait Ctrl+Meta+C quand même. `sudo ./uninstall.sh` est refusé, comme `sudo ./install.sh` : il pouvait laisser à root un `dolphinui.rc` que Dolphin ne peut plus écrire. `file://serveur/partage` est refusé (il pouvait ouvrir un dossier `serveur/partage` du dossier courant), `file://localhost/…` accepté. |
 | 2.1.2 | 2026-11-29 | Retirer ou changer le raccourci ne recolle plus l'en-tête de `dolphinui.rc` sur une seule ligne : le fichier revient octet pour octet. |
