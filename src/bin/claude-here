@@ -310,7 +310,7 @@ pick_terminal() {
 # with ARGS. Each terminal has its own way of saying both; the directory is only
 # for the window title and the first prompt, the cd itself is done by --run
 # either way. Only konsole is seen on a real desktop; the others ran on a
-# virtual screen (Xvfb), foot only by its --help.
+# virtual screen (Xvfb, and KWin for foot).
 #
 # Konsole expands $NAME in the arguments of -e and in --workdir, and has no
 # escape for it: "\$" keeps its backslash. Konsole 26.08 opened a folder named

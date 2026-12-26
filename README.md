@@ -64,6 +64,11 @@ Depuis un zip, si l'outil de décompression a perdu les droits d'exécution
 (« Permission non accordée »), `bash install.sh` fait la même chose. Garder le
 dossier `batclaude` : c'est lui qui porte `uninstall.sh`.
 
+**Mettre à jour :** `git pull` puis `./install.sh` (ou l'archive de la nouvelle
+release, et son `./install.sh`), Dolphin fermé. Les réglages, le raccourci et
+l'entrée sur les fichiers restent comme ils sont, tant qu'aucune option ne dit
+autre chose.
+
 **Venant de totoclaude** (le nom du projet jusqu'à 1.1.2) : lancer d'abord
 le `./uninstall.sh` de totoclaude, Dolphin fermé, puis `./install.sh` ici. Les
 réglages se récupèrent avec `mv ~/.config/totoclaude ~/.config/batclaude`.
@@ -230,6 +235,20 @@ d'un `\` trahit une chaîne là où il fallait un tableau
 (`TERMINAL_ARGS="--profile Claude"` au lieu de `(--profile Claude)`). Une
 valeur de `HOLD` inconnue y est signalée. Il ne fait que lire.
 
+### Les tests
+
+```sh
+./tests/run.sh             # tout, en quelques secondes
+./tests/run.sh shortcut    # un seul groupe
+```
+
+Ils jouent `install.sh`, `uninstall.sh` et le lanceur dans des dossiers
+personnels jetables, avec de faux Dolphin, terminaux et `claude` qui notent ce
+qu'ils reçoivent : ni le vrai dossier personnel ni le bureau ne sont touchés.
+GitHub les lance à chaque changement, sur Ubuntu 24.04 et 26.04, avec
+`shellcheck`. Ce que font un vrai Dolphin ou un vrai terminal, eux ne le disent
+pas.
+
 ## Désinstaller
 
 ```sh
@@ -372,8 +391,8 @@ lancée depuis Dolphin : c'est KIO qui l'écrit, et il n'est pas touché.
   gnome-terminal 3.58, kgx 50, xfce4-terminal 1.2, alacritty 0.16, kitty 0.48,
   xterm, `x-terminal-emulator` et Ghostty 1.3 (par `-e`, comme xterm) ont
   ouvert leur fenêtre et lancé `claude` dans le bon dossier, avec ses
-  arguments. foot, qui ne tourne que sous Wayland, n'a été vu que par son
-  `--help`. Konsole a été vue à l'écran sur Bazzite.
+  arguments. foot 1.28, qui ne tourne que sous Wayland, a fait de même sur
+  Bazzite, sous un KWin sans écran. Konsole a été vue à l'écran sur Bazzite.
 
 ## Versions
 
