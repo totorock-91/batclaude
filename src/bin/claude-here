@@ -36,7 +36,7 @@ keep VERSION SELF DATA_HOME CONFIG_HOME CONFIG DOLPHIN_RC MENU_ACTION \
      TERMINAL TERMINAL_ARGS CLAUDE_BIN CLAUDE_ARGS HOLD \
      arg args bin cmd dir from_menu rc shown status target term title
 
-VERSION="2.1.5"
+VERSION="2.1.6"
 SELF=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
