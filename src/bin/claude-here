@@ -397,6 +397,87 @@ LONG_NAMES = {"escape": "esc", "insert": "ins", "delete": "del", "page up": "pgu
               "page down": "pgdown", "caps lock": "capslock", "num lock": "numlock",
               "scroll lock": "scrolllock", "print screen": "print"}
 
+# The keys Dolphin gives its own actions, read in a running 26.12.0. The user's
+# changes to them are in dolphinui.rc: see trouble.
+DOLPHIN_KEYS = """
+act_as_admin Ctrl+Alt+Shift+A
+activate_last_tab Alt+0
+activate_next_tab Ctrl+PgDown; Ctrl+]; Ctrl+Tab
+activate_prev_tab Ctrl+PgUp; Ctrl+[; Ctrl+Shift+Tab
+activate_tab_0 Alt+1
+activate_tab_1 Alt+2
+activate_tab_2 Alt+3
+activate_tab_3 Alt+4
+activate_tab_4 Alt+5
+activate_tab_5 Alt+6
+activate_tab_6 Alt+7
+activate_tab_7 Alt+8
+activate_tab_8 Alt+9
+add_bookmark Ctrl+B
+columns Ctrl+4
+compact Ctrl+2
+copy_location Ctrl+Alt+C
+copy_to_inactive_split_view Shift+F5
+create_dir Ctrl+Shift+N
+delete_shortcut Del
+deletefile Shift+Del
+details Ctrl+3
+duplicate Ctrl+D
+edit_copy Ctrl+C; Ctrl+Ins
+edit_cut Ctrl+X
+edit_find Ctrl+F
+edit_paste Ctrl+V; Shift+Ins
+edit_redo Ctrl+Shift+Z
+edit_select_all Ctrl+A
+edit_undo Ctrl+Z
+editable_location F6
+file_close Ctrl+W; Ctrl+Esc
+file_new Ctrl+N
+file_quit Ctrl+Q
+focus_inactive_split_view Ctrl+F3
+focus_places_panel Ctrl+P
+focus_terminal_panel Ctrl+Shift+F4
+go_back Backspace; Alt+Left
+go_forward Alt+Right
+go_home Alt+Home
+go_up Alt+Up
+hamburger_menu F10
+help_contents F1
+help_whats_this Shift+F1
+icons Ctrl+1
+invert_selection Ctrl+Shift+A
+move_to_inactive_split_view Shift+F6
+move_to_tabs_split_view Ctrl+Shift+F3
+movetotrash Del
+new_tab Ctrl+T
+open_kcommand_bar Ctrl+Alt+I
+open_preferred_search_tool Ctrl+Shift+F
+open_terminal Shift+F4
+open_terminal_here Alt+Shift+F4
+options_configure Ctrl+Shift+,
+options_configure_keybinding Ctrl+Alt+,
+options_show_menubar Ctrl+M
+popout_split_view Shift+F3
+properties Alt+Return; Alt+Enter
+renamefile F2
+replace_location Ctrl+L; Alt+D
+show_filter_bar Ctrl+I; /
+show_folders_panel F7
+show_hidden_files Ctrl+H; Alt+.
+show_information_panel F11
+show_places_panel F9
+show_preview F12
+show_terminal_panel F4
+split_stash Ctrl+S
+split_view_menu F3
+toggle_selection_mode Space
+undo_close_tab Ctrl+Shift+T
+view_redisplay F5
+view_zoom_in Ctrl++; Ctrl+=
+view_zoom_out Ctrl+-
+view_zoom_reset Ctrl+0
+"""
+
 
 def in_one_line(kind, err, trace):
     """A damaged file, or one this user cannot write, is no bug of this
@@ -516,11 +597,26 @@ def chords(way):
     return [chord(part) for part in re.split(r"(?:(?<=[^+\s])|(?<=\+\+)),", way)]
 
 
-def trouble(keys):
-    """What would keep KEYS from working in Dolphin, or None."""
+def trouble(keys, doc=None):
+    """What would keep KEYS from working in Dolphin, or None. DOC is the
+    dolphinui.rc, if there is one."""
+    taken = dict(line.split(" ", 1) for line in DOLPHIN_KEYS.strip().split("\n"))
+    for _, entry in entries(doc) if doc else []:
+        if entry.hasAttribute("shortcut") and not ours(entry):
+            taken[entry.getAttribute("name")] = entry.getAttribute("shortcut")
+    owner = {}
+    for action, theirs in taken.items():
+        for way in theirs.split("; "):
+            try:
+                owner[tuple(chords(way))] = action
+            except ValueError:
+                pass    # none, or a media key
     try:
         for way in keys.split("; "):
-            chords(way)
+            action = owner.get(tuple(chords(way)))
+            if action:
+                return ("%s is already taken in Dolphin (%s), and with two actions "
+                        "on the same keys neither works" % (way.strip(), action))
     except ValueError as err:
         return str(err)
     return None
@@ -565,14 +661,15 @@ if mode == "get":
 
 if mode == "check":
     if os.path.exists(path):
-        for entry in named(minidom.parse(path))[:1]:
-            print(trouble(entry.getAttribute("shortcut")) or "")
+        doc = minidom.parse(path)
+        for entry in named(doc)[:1]:
+            print(trouble(entry.getAttribute("shortcut"), doc) or "")
     sys.exit(0)
 
 if mode == "set":
-    wrong = trouble(keys)
     if os.path.exists(path):
         doc = minidom.parse(path)
+        wrong = trouble(keys, doc)
         found = named(doc)
         # Already there: a reinstall must not rewrite Dolphin's file, nor take
         # a "before" copy that already holds this very shortcut.
@@ -592,6 +689,7 @@ if mode == "set":
                        and (has_more_than_actions(doc) or bool(entries(doc))))
     else:
         doc = minidom.parseString(TEMPLATE)
+        wrong = trouble(keys)
         found = []
         keep_a_copy = False
     if wrong:

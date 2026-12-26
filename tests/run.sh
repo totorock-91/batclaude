@@ -326,6 +326,16 @@ t_shortcut() {
                 'Ctrl+Meta+,, Ctrl+Meta+C' 'Ctrl+K, Ctrl+Meta+C' 'Ctrl+Meta++, Ctrl+K' 'Ctrl+Meta+C; Meta+F5' - Num+5; do
         here -- --shortcut "$keys"; is "'$keys' set" "$OUT" "$keys"
     done
+    # Two actions on the same keys: Dolphin runs neither.
+    cp "$T/rc" "$RC"
+    for keys in Ctrl+Alt+C 'alt + ctrl + c' Ctrl+C Ctrl+Insert F5 'Meta+F5; Ctrl+T' Ctrl+Alt+H; do
+        here -- --shortcut "$keys"; is "'$keys' refused: taken" $? 1
+    done
+    says "taken: by what" "$OUT" "Ctrl+Alt+H is already taken in Dolphin (go_home)"
+    check "taken: nothing written" cmp -s "$RC" "$T/rc"
+    sed -i 's/<Action name="go_home".*/<Action name="copy_location" shortcut=""\/>/' "$RC"
+    here -- --shortcut Ctrl+Alt+C; is "freed in Dolphin: set" "$OUT" Ctrl+Alt+C
+    here -- --doctor; says_not "freed in Dolphin: --doctor" "$OUT" DEAD
     # Keys kept from an older version, that never worked.
     cp "$T/rc" "$RC"; here -- --shortcut Meta+F5; sed -i 's/"Meta+F5"/"off"/' "$RC"
     here -- --shortcut off; is "already there: kept" $? 0

@@ -54,7 +54,7 @@ Les options :
 ```sh
 ./install.sh                          # entrée sur les dossiers + raccourci Ctrl+Meta+C
 ./install.sh --with-files             # KDE : + entrée sur les fichiers (ouvre leur dossier)
-./install.sh --shortcut 'Ctrl+Alt+C'  # un autre raccourci
+./install.sh --shortcut 'Ctrl+Alt+Y'  # un autre raccourci
 ./install.sh --shortcut none          # retirer le raccourci
 ./install.sh --no-shortcut            # ne pas toucher aux raccourcis de Dolphin
 ```
@@ -148,7 +148,7 @@ fait rien. C'est voulu — voir « Ce qu'il faut savoir » plus bas.
 
 ```sh
 claude-here --shortcut                 # dire lequel est posé
-claude-here --shortcut 'Ctrl+Alt+C'    # en poser un autre
+claude-here --shortcut 'Ctrl+Alt+Y'    # en poser un autre
 claude-here --shortcut none            # l'enlever
 ```
 
@@ -158,8 +158,15 @@ Claude Code ici*. Dans les deux cas le changement ne prend effet qu'au prochain
 démarrage de Dolphin, ce que la commande rappelle si Dolphin tourne.
 
 Les touches s'écrivent avec leurs noms anglais, `Ctrl`, `Shift`, `Alt` et
-`Meta`, même si Dolphin affiche *Maj*. Un autre nom est refusé : Dolphin
-laisserait tomber toute la combinaison, que le menu afficherait quand même.
+`Meta`, même si Dolphin affiche *Maj* ; de même pour les touches : `Del`,
+`PgUp`, `Return`, `F5`… Un autre nom est refusé : Dolphin laisserait tomber
+toute la combinaison, que le menu afficherait quand même. Les touches
+multimédias se règlent dans la fenêtre de Dolphin.
+
+Des touches que Dolphin utilise déjà sont refusées aussi : avec `Ctrl+Alt+C`,
+par exemple, ni l'entrée ni son « Copier l'emplacement » ne marcheraient plus.
+Pour les prendre quand même, les libérer d'abord dans la fenêtre des raccourcis
+de Dolphin.
 
 Sur un Dolphin plus ancien que 26.04, `claude-here --shortcut TOUCHES` refuse :
 Dolphin n'en ferait rien, et le menu afficherait quand même les touches.
