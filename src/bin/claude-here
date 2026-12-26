@@ -368,6 +368,7 @@ import re
 import shutil
 import sys
 import xml.dom.minidom as minidom
+from xml.parsers.expat import ExpatError
 
 mode, path, name, keys, menu, action_key = sys.argv[1:7]
 prefix = "servicemenu_batclaude-"
@@ -383,6 +384,18 @@ TEMPLATE = (
     ' <ActionProperties scheme="Default"/>\n'
     '</gui>\n'
 )
+
+
+def in_one_line(kind, err, trace):
+    """A damaged file, or one this user cannot write, is no bug of this
+    script: a traceback would only hide what is wrong."""
+    if issubclass(kind, (OSError, UnicodeError, ExpatError)):
+        sys.stderr.write("claude-here: %s could not be read or written: %s\n" % (path, err))
+    else:
+        sys.__excepthook__(kind, err, trace)
+
+
+sys.excepthook = in_one_line
 
 
 def kids(node, tag):

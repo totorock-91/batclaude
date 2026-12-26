@@ -312,6 +312,12 @@ t_shortcut() {
     here -- --shortcut Maj+C; is "Maj+C refused" $? 1
     here -- --shortcut -h;    is "-h refused" $? 2
     check "refused: nothing written" cmp -s "$RC" "$T/rc"
+    echo '<gui' > "$RC"
+    here -- --shortcut 'Ctrl+Alt+Y'; is "damaged file: refused" $? 1
+    is "damaged file: said in one line" "$(printf '%s\n' "$OUT" | grep -c .)" 1
+    says "damaged file" "$OUT" "$RC could not be read"
+    is "damaged file: left alone" "$(cat "$RC")" '<gui'
+    cp "$T/rc" "$RC"
     mv "$RC" "$T/elsewhere"; ln -s "$T/elsewhere" "$RC"
     here -- --shortcut 'Ctrl+Alt+Y'; check "a link stays one" test -L "$RC"
 }
