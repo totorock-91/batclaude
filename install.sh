@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # batclaude - install "Open Claude Code here" in the file manager's context menu.
 #
-#   ./install.sh                     directories only
+#   ./install.sh                     the entry on folders, and Ctrl+Meta+C in Dolphin
 #   ./install.sh --with-files        KDE: also add the entry on files (opens their folder)
-#   ./install.sh --shortcut KEYS     Dolphin shortcut for the entry (default Ctrl+Meta+C)
+#   ./install.sh --without-files     remove that one
+#   ./install.sh --shortcut KEYS     another Dolphin shortcut for the entry
 #   ./install.sh --shortcut none     remove it
 #   ./install.sh --no-shortcut       leave Dolphin's shortcuts alone
+#
+# Run again, to update, it keeps the shortcut and the entry on files as they
+# are, or as they are not, unless told otherwise.
 #
 # Dolphin (KDE) gets a service menu, Nautilus (GNOME) a script; each only when
 # it is installed. Everything lands under $HOME; nothing is written
@@ -26,9 +30,10 @@ ICON_DIR="$DATA_DIR/icons/hicolor/scalable/apps"
 SCRIPT_DIR="$DATA_DIR/nautilus/scripts"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/batclaude"
 BIN="$BIN_DIR/claude-here"
-WITH_FILES=0
+UPDATE=0            # 1 when the KDE entry is there already
+WITH_FILES=""       # empty: as it is, so none the first time
 WITH_SHORTCUT=1
-SHORTCUT="Ctrl+Meta+C"
+SHORTCUT=""         # empty: as it is, Ctrl+Meta+C the first time
 SHORTCUT_NOW=""     # the keys Dolphin has once this is done, for the last lines
 NAUTILUS_ENTRY=0    # 1 once the Nautilus script is in place, likewise
 
@@ -40,6 +45,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --with-files) WITH_FILES=1 ;;
+        --without-files) WITH_FILES=0 ;;
         --no-shortcut) WITH_SHORTCUT=0 ;;
         --shortcut)
             shift
@@ -51,7 +57,7 @@ while [ $# -gt 0 ]; do
             esac
             SHORTCUT="$1"
             ;;
-        -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) fail "unknown option: $1" ;;
     esac
     shift
@@ -159,8 +165,12 @@ if [ "$KDE" -eq 1 ]; then
     install -D -m 644 "$SRC/src/icons/batclaude.svg" "$ICON_DIR/batclaude.svg"
     say "installed $ICON_DIR/batclaude.svg"
     mkdir -p "$MENU_DIR"
+    [ ! -e "$MENU_DIR/batclaude-open-here.desktop" ] || UPDATE=1
     install_menu "$SRC/src/servicemenus/batclaude-open-here.desktop.in"
-    if [ "$WITH_FILES" -eq 1 ]; then
+    if [ -z "$WITH_FILES" ] && [ -e "$MENU_DIR/batclaude-open-parent.desktop" ]; then
+        WITH_FILES=1
+    fi
+    if [ "$WITH_FILES" = 1 ]; then
         install_menu "$SRC/src/servicemenus/batclaude-open-parent.desktop.in"
     else
         rm -f "$MENU_DIR/batclaude-open-parent.desktop"
@@ -201,7 +211,8 @@ elif [ "$WITH_SHORTCUT" -eq 1 ] && [ "$SHORTCUT" = none ]; then
     else
         warn "the shortcut could not be removed from Dolphin."
     fi
-elif [ "$WITH_SHORTCUT" -eq 1 ]; then
+elif [ "$WITH_SHORTCUT" -eq 1 ] &&
+     { [ -n "$SHORTCUT" ] || [ "$UPDATE" -eq 0 ] || ! dolphin_has_shortcuts; }; then
     if ! have dolphin; then
         warn "no shortcut was set: dolphin was not found."
     elif [ -z "$DOLPHIN_VERSION" ]; then
@@ -211,20 +222,23 @@ elif [ "$WITH_SHORTCUT" -eq 1 ]; then
         warn "no shortcut was set: Dolphin $DOLPHIN_VERSION is older than
          26.04, the first version that gives service menu entries a shortcut.
          The context menu entry itself works."
-    elif set_to=$("$BIN" --shortcut "$SHORTCUT"); then
+    elif set_to=$("$BIN" --shortcut "${SHORTCUT:-Ctrl+Meta+C}"); then
         SHORTCUT_NOW=$set_to
         say "shortcut $set_to in Dolphin"
     else
-        warn "the shortcut could not be written; the menu entry is installed."
+        warn "no shortcut was set; the menu entry itself is installed."
     fi
 else
     # Setting the keys already there does not touch dolphinui.rc; it only
     # writes them back into the label.
-    kept=$("$BIN" --shortcut 2>/dev/null) || kept=""
-    if [ -n "$kept" ] && "$BIN" --shortcut "$kept" >/dev/null; then
-        SHORTCUT_NOW=$kept
+    if ! kept=$("$BIN" --shortcut); then
+        warn "the shortcut could not be read; the menu entry is installed."
+    elif [ -z "$kept" ]; then
+        say "no shortcut in Dolphin, as before"
+    else
+        if "$BIN" --shortcut "$kept" >/dev/null; then SHORTCUT_NOW=$kept; fi
+        say "shortcut kept in Dolphin: $kept"
     fi
-    say "shortcut left alone (--no-shortcut)${kept:+: $kept}"
 fi
 
 if [ -e "$CONFIG_DIR/config" ]; then

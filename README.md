@@ -54,6 +54,7 @@ Les options :
 ```sh
 ./install.sh                          # entrée sur les dossiers + raccourci Ctrl+Meta+C
 ./install.sh --with-files             # KDE : + entrée sur les fichiers (ouvre leur dossier)
+./install.sh --without-files          # enlever cette entrée-là
 ./install.sh --shortcut 'Ctrl+Alt+Y'  # un autre raccourci
 ./install.sh --shortcut none          # retirer le raccourci
 ./install.sh --no-shortcut            # ne pas toucher aux raccourcis de Dolphin

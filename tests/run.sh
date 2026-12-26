@@ -117,7 +117,7 @@ pass() { echo ok >> "$RESULT"; }
 flunk() { printf 'FAIL %s: %s\n' "$GROUP" "$*"; echo no >> "$RESULT"; }
 check() { local what="$1"; shift; if "$@"; then pass; else flunk "$what"; fi; }
 is() { if [ "$2" = "$3" ]; then pass; else flunk "$1"$'\n'"       got:  $2"$'\n'"       want: $3"; fi; }
-says() { case "$2" in *"$3"*) pass ;; *) flunk "$1"$'\n'"       got:  $2"$'\n'"       want: ...$3..." ;; esac; }
+says() { case "$2" in *"$3"*) pass ;; *) flunk "$1"$'\n'"       want: ...$3..."$'\n'"       got, at the end:"$'\n'"$(tail -n 6 <<<"$2")" ;; esac; }
 says_not() { case "$2" in *"$3"*) flunk "$1"$'\n'"       has:  $3" ;; *) pass ;; esac; }
 
 # opens WHAT DIR [NAME=VALUE...] -- ARGS: claude-here ARGS starts claude in DIR.
@@ -151,6 +151,31 @@ t_install() {
     check "again: dolphinui.rc as it was" cmp -s "$RC" "$T/rc"
     is    "again: config kept" "$(cat "$CONFIG")" 'HOLD=never'
     is "sudo refused" "$(run SUDO_USER=x "$ROOT/install.sh" >/dev/null 2>&1; echo $?)" "$([ "$(id -u)" -eq 0 ] && echo 1 || echo 0)"
+}
+
+# Installing again is how batclaude is updated: what was chosen stays.
+t_update() {
+    new_home; install_it --with-files --shortcut 'Ctrl+Alt+Y'
+    cp "$RC" "$T/rc"; echo old > "$PARENT"
+    install_it; is "exit status" $? 0
+    here -- --shortcut; is "keys kept" "$OUT" "Ctrl+Alt+Y"
+    check "dolphinui.rc as it was" cmp -s "$RC" "$T/rc"
+    says "label kept" "$(cat "$MENU")" 'here\tCtrl+Alt+Y'
+    says "entry on files kept, and updated" "$(cat "$PARENT" 2>&1)" "Exec=$BIN %f"
+    install_it; says "says which keys" "$OUT" "press Ctrl+Alt+Y"
+    install_it --without-files; check "--without-files" test ! -e "$PARENT"
+    install_it; check "entry on files stays away" test ! -e "$PARENT"
+    install_it --shortcut 'Meta+F5'; here -- --shortcut; is "other keys" "$OUT" "Meta+F5"
+    install_it --shortcut none; install_it; is "no keys: exit status" $? 0
+    says_not "no keys: none announced" "$OUT" "Or select it"
+    here -- --shortcut; is "no keys: kept so" "$OUT" ""
+    install_it --no-shortcut; here -- --shortcut; is "--no-shortcut" "$OUT" ""
+    # The keys of Dolphin's own dialog are not in the label yet.
+    install_it --shortcut 'Ctrl+Alt+Y'; sed -i 's/"Ctrl+Alt+Y"/"Meta+F6"/' "$RC"
+    install_it; says "keys set in Dolphin" "$(cat "$MENU")" 'here\tMeta+F6'
+    echo '<gui' > "$RC"; install_it; is "damaged file: exit status" $? 0
+    says "damaged file: said" "$OUT" "could not be read"
+    is "damaged file: left alone" "$(cat "$RC")" '<gui'
 }
 
 t_homes() {
